@@ -152,6 +152,34 @@ AsrWorkerOptions__PortRangeStart=50151 \
 dotnet run
 ```
 
+### Audio Decoding (ASR input normalization)
+
+`/v1/audio/transcriptions` normalizes every upload to PCM16 mono WAV. Uploads that are already
+PCM16 mono 16 kHz are used as-is; anything else goes through the decoder registry
+(`src/SharpAudio.Core/Services/AudioDecoders/`), which prefers a managed library and falls back to
+ffmpeg for formats it cannot demux. These three vars are read directly by `Program.cs` (not through
+the `Section__Property` convention), so a container can change behaviour without an appsettings file;
+the `AudioDecoderOptions` appsettings section still applies when a var is unset, and an unparseable
+value is reported rather than silently changing behaviour.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AUDIO_DECODER_LIBRARY` | `EggEncoder` | Managed decoder to prefer: `EggEncoder` (pure managed, no native library, covers AAC/M4A/WMA/ALAC/TTA/WavPack) or `NAudio` (faster on the five common formats, P/Invokes `libsndfile1`, which `runtime-base` installs, but cannot open AAC/M4A) |
+| `AUDIO_DECODER_FALLBACK` | `Managed` | `Managed` = managed decoder first, ffmpeg for the gaps; `Ffmpeg` = ffmpeg for everything the fast path doesn't cover; `None` = no ffmpeg at all, unsupported formats return `400 invalid_request` |
+| `FFMPEG_PATH` | `ffmpeg` | ffmpeg executable, used only when the fallback is ffmpeg. The production image carries a minimal LGPL-only static build (3.6 MB) from the `ffmpeg-build` Docker stage, not Ubuntu's apt package |
+
+**Example:**
+```bash
+# Managed decoders only, no ffmpeg process ever spawned
+AUDIO_DECODER_FALLBACK=None dotnet run
+
+# Use libsndfile instead of EggEncoder (libsndfile1 is installed in runtime-base)
+AUDIO_DECODER_LIBRARY=NAudio dotnet run
+```
+
+Decode-only: SharpAudio never re-encodes audio to another container format, so there is no encoder
+configuration. Formats neither library can demux (WEBM/EBML, HE-AAC) are ffmpeg-only.
+
 ---
 
 ## Configuration Files

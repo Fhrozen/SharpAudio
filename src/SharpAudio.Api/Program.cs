@@ -4,6 +4,7 @@ using SharpAudio.Core.Health;
 using SharpAudio.Core.Models;
 using SharpAudio.Core.Options;
 using SharpAudio.Core.Services;
+using SharpAudio.Core.Services.AudioDecoders;
 using SharpAudio.Core.Services.Pnc;
 using SharpAudio.Core.Worker;
 using SharpAudio.Worker.Asr.Grpc;
@@ -43,6 +44,52 @@ static Func<IServiceProvider, object, WorkerHealthProbe> HealthProbeFactory(
 // Shared registration for every worker task: keyed cache, keyed probe, keyed process manager
 // (and the hosted service that pre-spawns workers). Proxies resolve the same key with
 // [FromKeyedServices], so each task keeps its own port range and message-size limits.
+// Audio decoder selection for the ASR upload path. Env overrides let a container pick the decode
+// path without an appsettings file (docs/CONFIGURATION.md); appsettings still wins when an env var
+// is unset, and an unparseable value is reported rather than silently changing behaviour.
+static AudioDecoderOptions ResolveDecoderOptions(IConfiguration configuration)
+{
+    var options = configuration.GetSection(AudioDecoderOptions.SectionName).Get<AudioDecoderOptions>() ?? new AudioDecoderOptions();
+    var libraryRaw = Environment.GetEnvironmentVariable("AUDIO_DECODER_LIBRARY");
+    var fallbackRaw = Environment.GetEnvironmentVariable("AUDIO_DECODER_FALLBACK");
+    var ffmpegPathRaw = Environment.GetEnvironmentVariable("FFMPEG_PATH");
+
+    var library = options.Library;
+    var fallback = options.FallbackMode;
+
+    // TryParse writes default(T) on failure, so the configured value has to survive an unparseable env var.
+    if (!string.IsNullOrWhiteSpace(libraryRaw))
+    {
+        if (Enum.TryParse<AudioDecoderLibrary>(libraryRaw, ignoreCase: true, out var parsedLibrary))
+        {
+            library = parsedLibrary;
+        }
+        else
+        {
+            Console.WriteLine($"[SharpAudio] AUDIO_DECODER_LIBRARY='{libraryRaw}' is not a decoder library, using '{options.Library}'");
+        }
+    }
+
+    if (!string.IsNullOrWhiteSpace(fallbackRaw))
+    {
+        if (Enum.TryParse<AudioDecoderFallbackMode>(fallbackRaw, ignoreCase: true, out var parsedFallback))
+        {
+            fallback = parsedFallback;
+        }
+        else
+        {
+            Console.WriteLine($"[SharpAudio] AUDIO_DECODER_FALLBACK='{fallbackRaw}' is not a fallback mode, using '{options.FallbackMode}'");
+        }
+    }
+
+    return new AudioDecoderOptions
+    {
+        Library = library,
+        FallbackMode = fallback,
+        FfmpegPath = string.IsNullOrWhiteSpace(ffmpegPathRaw) ? options.FfmpegPath : ffmpegPathRaw
+    };
+}
+
 static void RegisterWorkerTask(IServiceCollection services, WorkerTaskDescriptor task)
 {
     services.AddKeyedSingleton<WorkerChannelCache>(task.Key, ChannelCacheFactory(task.Options));
@@ -83,6 +130,13 @@ builder.Services.Configure<AsrStreamingOptions>(builder.Configuration.GetSection
 builder.Services.Configure<MusicWorkerOptions>(builder.Configuration.GetSection(MusicWorkerOptions.SectionName));
 builder.Services.Configure<DiarWorkerOptions>(builder.Configuration.GetSection(DiarWorkerOptions.SectionName));
 builder.Services.Configure<VadOptions>(builder.Configuration.GetSection(VadOptions.SectionName));
+
+var decoderOptions = ResolveDecoderOptions(builder.Configuration);
+builder.Services.AddSingleton(decoderOptions);
+builder.Services.AddSingleton<IAudioDecoder>(decoderOptions.Library == AudioDecoderLibrary.NAudio
+    ? new NaudioDecoder(decoderOptions)
+    : new EggEncoderDecoder());
+
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<IModelCache, ModelCache>();
 
@@ -137,6 +191,13 @@ if (mode.Tts)
 
 if (mode.Asr)
 {
+    // Upload normalization: the managed decoder named by AudioDecoderOptions.Library is tried first,
+    // then ffmpeg for whatever it cannot demux (or nothing, when the fallback is disabled).
+    builder.Services.AddSingleton(sp => new AudioFormatConverter(new AudioDecoderRegistry(
+        [sp.GetRequiredService<IAudioDecoder>()],
+        decoderOptions.FallbackMode == AudioDecoderFallbackMode.None ? null : new FfmpegDecoder(decoderOptions),
+        decoderOptions)));
+
     builder.Services.AddSingleton<IAsrModelCatalog, AsrModelCatalog>();
     builder.Services.AddSingleton<IPncModelCatalog, PncModelCatalog>();
         builder.Services.AddSingleton<IPncEnginePool, PncEnginePool>();
@@ -536,8 +597,7 @@ app.MapPost("/v1/audio/transcriptions", async (
     HttpRequest httpRequest,
     IAsrModelCatalog asrModelCatalog,
     IModelCache modelCache,
-    IAsrTranscriber transcriber,
-    HttpContext httpContext,
+    IAsrTranscriber transcriber,    AudioFormatConverter converter,    HttpContext httpContext,
     CancellationToken cancellationToken) =>
 {
     if (!httpRequest.HasFormContentType)
@@ -600,9 +660,10 @@ app.MapPost("/v1/audio/transcriptions", async (
     // neither engine needs to understand more than one input format.
     try
     {
-        audioBytes = await AudioFormatConverter.ToPcm16WavAsync(audioBytes, cancellationToken);
+        audioBytes = await converter.ToPcm16WavAsync(audioBytes, cancellationToken, file.FileName);
     }
-    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+                                or NotSupportedException or InvalidDataException)
     {
         return Results.BadRequest(new ErrorResponse("invalid_request", $"Could not decode the uploaded audio file: {ex.Message}"));
     }
@@ -645,7 +706,7 @@ app.MapPost("/v1/audio/transcriptions", async (
     .WithName("CreateTranscription")
     .WithTags("OpenAI Compatible")
     .WithSummary("Transcribe audio to text")
-    .WithDescription("Generates a transcription from the uploaded audio file using the specified ASR model. OpenAI-compatible endpoint. Multipart/form-data fields: file (required, any ffmpeg-decodable format - WAV, FLAC, MP3, OGG, WEBM, M4A, etc. - normalized server-side before transcription), model (required), language (optional), response_format (optional, `json` (default) or `verbose_json` - the latter adds a `segments` array of `{ id, start, end, text }` timestamped segments to the response), min_segment_duration (optional, seconds, default 0.5 - segments shorter than this are merged into a neighboring segment rather than dropped), use_vad (optional, `true`/`1` to enable voice-activity-detection - `nemotron-3.5` gates silent chunks and its segments reflect detected speech regions, `whisper-base` transcribes each VAD span separately; optional `vad_onset`/`vad_offset` override the configured hysteresis thresholds). Supports whisper-base (multilingual, auto language detection) and nemotron-3.5 (40 language-locales).")
+    .WithDescription("Generates a transcription from the uploaded audio file using the specified ASR model. OpenAI-compatible endpoint. Multipart/form-data fields: file (required, decoded by the managed decoder configured through `AudioDecoderOptions.Library` - WAV, FLAC, MP3, OGG, OPUS, AIFF, AU, CAF, WMA, TTA, WavPack, M4A - with ffmpeg for anything it cannot demux; normalized to PCM16 mono before transcription), model (required), language (optional), response_format (optional, `json` (default) or `verbose_json` - the latter adds a `segments` array of `{ id, start, end, text }` timestamped segments to the response), min_segment_duration (optional, seconds, default 0.5 - segments shorter than this are merged into a neighboring segment rather than dropped), use_vad (optional, `true`/`1` to enable voice-activity-detection - `nemotron-3.5` gates silent chunks and its segments reflect detected speech regions, `whisper-base` transcribes each VAD span separately; optional `vad_onset`/`vad_offset` override the configured hysteresis thresholds). Supports whisper-base (multilingual, auto language detection) and nemotron-3.5 (40 language-locales).")
     .Accepts<IFormFile>("multipart/form-data")
     .Produces<object>(200)
     .Produces<ErrorResponse>(400)

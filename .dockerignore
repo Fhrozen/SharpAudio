@@ -12,6 +12,7 @@ test-results/
 
 # Not referenced by any Dockerfile stage — keeping them out shrinks the build context
 # (out_refs/ alone is ~1 GB on this machine).
+# tests/ is NOT here: Dockerfile.tests COPYs it for the test/benchmark image.
 out_refs/
 tools/
 docs/
@@ -19,7 +20,6 @@ assets/
 certs/
 BenchmarkDotNet.Artifacts/
 docker/
-tests/
 **/*.md
 **/*.ps1
 **/*.sh

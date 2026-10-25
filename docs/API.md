@@ -328,7 +328,7 @@ min_segment_duration=0.5       (optional)
 
 | Field | Required | Default | Description |
 |-------|----------|---------|--------------|
-| `file` | **Yes** | - | Audio file to transcribe. Any format `ffmpeg` can decode (WAV, FLAC, MP3, OGG, WEBM, M4A, etc.) - normalized server-side to PCM16 mono WAV before either engine sees it |
+| `file` | **Yes** | - | Audio file to transcribe. Decoded in-process by the managed decoder named by `AUDIO_DECODER_LIBRARY` (WAV, MP3, FLAC, OGG, OPUS, M4A, AIFF, AU, CAF, WMA, TTA, WavPack), with `ffmpeg` for formats it cannot demux (WEBM/EBML, HE-AAC) - normalized server-side to PCM16 mono WAV before either engine sees it. Uploads that are already PCM16 mono 16 kHz are used as-is |
 | `model` | **Yes** | - | Model ID (`whisper-base`, `nemotron-3.5`) |
 | `language` | No | Auto-detect | ISO language code hint (e.g. `en`, `ja`), or `auto` to explicitly request auto-detection; both models support auto-detection if omitted |
 | `response_format` | No | `json` | `json` returns `{ text }` only. `verbose_json` (OpenAI-compatible name) additionally returns a `segments` array of timestamped segments - see below |

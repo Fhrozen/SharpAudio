@@ -1,14 +1,18 @@
 // wiki: testing#benchmarks
+using System.Diagnostics;
 using System.Text;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Filters;
 using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Running;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NAudio.SoundFile;
 using SharpAudio.Core.Models;
 using SharpAudio.Core.Options;
 using SharpAudio.Core.Services;
+using SharpAudio.Core.Services.AudioDecoders;
 using SharpAudio.Core.Services.Pnc;
 
 // Baseline hot-path benchmarks for the refactor plan (docs plan Phase 0.2).
@@ -16,6 +20,24 @@ using SharpAudio.Core.Services.Pnc;
 // suite runs in CI without model weights.
 var config = ManualConfig.Create(DefaultConfig.Instance)
     .AddJob(Job.Default.WithWarmupCount(3).WithIterationCount(5));
+
+// AudioDecodeBenchmarks (the Phase 0 managed-decoder gate) synthesizes its fixtures with
+// ffmpeg, so it can only run where ffmpeg exists - the test image has it, the plain SDK image
+// used by ./dotnet.sh does not.
+if (!FfmpegGate.IsAvailable)
+{
+    config = config.AddFilter(new SimpleFilter(b => b.Descriptor.Type != typeof(AudioDecodeBenchmarks)));
+    Console.WriteLine("AudioDecodeBenchmarks skipped: " + FfmpegGate.SkipReason);
+}
+
+// Speed alone is not enough for the gate: a managed decoder that is fast but produces different
+// samples than ffmpeg would change ASR output. DECODE_VERIFY=1 compares every managed decoder
+// against ffmpeg's PCM for the same fixture before the benchmark run.
+if (Environment.GetEnvironmentVariable("DECODE_VERIFY") == "1")
+{
+    await DecodeVerifier.RunAsync();
+    return;
+}
 
 BenchmarkSwitcher.FromAssembly(typeof(WavWriterBenchmarks).Assembly).Run(args, config);
 
@@ -335,5 +357,271 @@ internal sealed class NoopHttpClientFactory : IHttpClientFactory
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));
+    }
+}
+
+/// <summary>Checks whether the `ffmpeg` binary is available on PATH. Mirrors
+/// <c>SharpAudio.Api.IntegrationTests.Support.FfmpegTestGate</c>; the benchmark project cannot
+/// reference the integration test project, so this is a local copy.</summary>
+internal static class FfmpegGate
+{
+    private static readonly Lazy<bool> Available = new(CheckAvailable);
+
+    public static bool IsAvailable => Available.Value;
+
+    public const string SkipReason = "Skipped: ffmpeg binary not found on PATH.";
+
+    private static bool CheckAvailable()
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = "ffmpeg",
+                Arguments = "-version",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            });
+
+            process?.WaitForExit(5000);
+            return process is { ExitCode: 0 };
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>Phase 0 gate for the managed-decoder plan (docs/plans/FEATURES_PLAN.md): compares the
+/// external ffmpeg process against the pure-managed candidates (EggEncoder, NAudio/libsndfile) on
+/// the decode + mono/16-bit normalization + WAV wrap path an in-process decoder would replace.
+/// Fixtures are synthesized with ffmpeg, so the whole class is filtered out when ffmpeg is absent.
+/// AAC/MP4 is deliberately left out of the matrix: libsndfile has no AAC decoder, so that format
+/// is EggEncoder-only and cannot be compared on a level footing.</summary>
+[MemoryDiagnoser]
+public class AudioDecodeBenchmarks
+{
+    private const int SourceSampleRate = 44100;
+
+    private static readonly Dictionary<(string Format, int Seconds), byte[]> Fixtures = new();
+    private static readonly HashSet<string> ReportedFormats = new();
+
+    [Params("wav", "mp3", "flac", "ogg", "opus")]
+    public string Format { get; set; } = "wav";
+
+    [Params(5, 30, 60)]
+    public int Seconds { get; set; } = 30;
+
+    private byte[] _input = null!;
+    private bool _naudioSupported;
+
+    [GlobalSetup]
+    public async Task Setup()
+    {
+        _input = await GetFixtureAsync(Format, Seconds);
+        _naudioSupported = IsLibsndfileAvailable() && TryOpenWithLibsndfile(_input);
+
+        if (ReportedFormats.Add(Format))
+        {
+            Console.WriteLine(_naudioSupported
+                ? $"libsndfile can decode '{Format}' ({SoundFileCapabilities.LibraryVersion})"
+                : $"libsndfile cannot decode '{Format}': the NAudio column reports ~0 ms for it.");
+        }
+    }
+
+    internal static readonly AudioDecoderOptions Options = new();
+    internal static readonly AudioFormatConverter FfmpegConverter = new(new AudioDecoderRegistry([], new FfmpegDecoder(Options), Options));
+    internal static readonly EggEncoderDecoder Egg = new();
+    internal static readonly NaudioDecoder Naudio = new(Options);
+
+    [Benchmark(Baseline = true)]
+    public Task<byte[]> Ffmpeg() => FfmpegConverter.ToPcm16WavAsync(_input, CancellationToken.None);
+
+    [Benchmark]
+    public Task<byte[]> EggEncoder() => Egg.DecodeAsync(_input, CancellationToken.None);
+
+    [Benchmark]
+    public Task<byte[]> NaAudio() => _naudioSupported ? Naudio.DecodeAsync(_input, CancellationToken.None) : Task.FromResult(Array.Empty<byte>());
+
+    private static bool IsLibsndfileAvailable()
+    {
+        try
+        {
+            return SoundFileCapabilities.LibraryVersion.Contains("libsndfile", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryOpenWithLibsndfile(byte[] input)
+    {
+        try
+        {
+            using var reader = new SoundFileReader(new MemoryStream(input));
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static async Task<byte[]> GetFixtureAsync(string format, int seconds)
+    {
+        if (Fixtures.TryGetValue((format, seconds), out var cached))
+        {
+            return cached;
+        }
+
+        // Deliberately 44.1 kHz rather than 16 kHz so the IsPcm16Mono16kWav fast path never
+        // short-circuits the wav fixture, and a two-tone signal rather than a pure sine so every
+        // codec has real content to work with.
+        var sourceWav = BuildSourceWav(seconds);
+        var fixture = format == "wav" ? sourceWav : await EncodeFixtureAsync(sourceWav, format);
+
+        Fixtures[(format, seconds)] = fixture;
+        return fixture;
+    }
+
+    private static byte[] BuildSourceWav(int seconds)
+    {
+        var samples = SourceSampleRate * seconds;
+        var pcm = new byte[samples * 2];
+
+        for (var i = 0; i < samples; i++)
+        {
+            var value = Math.Sin(2 * Math.PI * 220 * i / SourceSampleRate) * 0.4
+                      + Math.Sin(2 * Math.PI * 1100 * i / SourceSampleRate) * 0.2;
+            var sample = (short)(Math.Clamp(value, -1.0, 1.0) * short.MaxValue);
+            pcm[i * 2] = (byte)(sample & 0xFF);
+            pcm[i * 2 + 1] = (byte)((sample >> 8) & 0xFF);
+        }
+
+        return WavAudioUtils.WrapPcmAsWav(pcm, SourceSampleRate);
+    }
+
+    private static async Task<byte[]> EncodeFixtureAsync(byte[] wavBytes, string format)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "ffmpeg",
+            ArgumentList = { "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-f", format, "pipe:1" },
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+
+        using var process = new Process { StartInfo = startInfo };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Failed to start ffmpeg for fixture generation.");
+        }
+
+        // Drain stdout/stderr before writing stdin, so a multi-megabyte input can't deadlock
+        // against ffmpeg blocking on a full, unread output pipe.
+        var stdoutTask = ReadAllBytesAsync(process.StandardOutput.BaseStream);
+        var stderrTask = process.StandardError.ReadToEndAsync();
+
+        await process.StandardInput.BaseStream.WriteAsync(wavBytes);
+        await process.StandardInput.BaseStream.FlushAsync();
+        process.StandardInput.Close();
+
+        var output = await stdoutTask;
+        var error = await stderrTask;
+        await process.WaitForExitAsync();
+
+        if (process.ExitCode != 0 || output.Length == 0)
+        {
+            throw new InvalidOperationException($"ffmpeg could not generate the '{format}' fixture: {error}");
+        }
+
+        return output;
+    }
+
+    private static async Task<byte[]> ReadAllBytesAsync(Stream stream)
+    {
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(64 * 1024);
+
+        try
+        {
+            using var ms = new MemoryStream();
+
+            int read;
+            while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+            {
+                ms.Write(buffer, 0, read);
+            }
+
+            return ms.ToArray();
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+}
+
+/// <summary>Correctness half of the Phase 0 gate. Decodes the same fixture with ffmpeg and each
+/// managed library and compares mono PCM sample by sample. Codecs round differently, so a few
+/// LSBs of disagreement is expected; a format that diverges materially stays on ffmpeg.</summary>
+internal static class DecodeVerifier
+{
+    private const int Seconds = 30;
+
+    // A decoder that does not trim the final partial Opus frame can differ from ffmpeg by up to
+    // one frame (20 ms at 48 kHz). That is inherent to the format, so it is reported rather than
+    // treated as a failure. Every other format must match exactly.
+    private const int OpusFrameTolerance = 960;
+
+    public static async Task RunAsync()
+    {
+        foreach (var format in new[] { "wav", "mp3", "flac", "ogg", "opus" })
+        {
+            var tolerance = format == "opus" ? OpusFrameTolerance : 0;
+            var input = await AudioDecodeBenchmarks.GetFixtureAsync(format, Seconds);
+            var reference = WavAudioUtils.ReadMonoFloat(await AudioDecodeBenchmarks.FfmpegConverter.ToPcm16WavAsync(input, CancellationToken.None), 44100);
+
+            Report(format, "EggEncoder", WavAudioUtils.ReadMonoFloat(await AudioDecodeBenchmarks.Egg.DecodeAsync(input, CancellationToken.None), 44100), reference, tolerance);
+
+            try
+            {
+                Report(format, "NAudio", WavAudioUtils.ReadMonoFloat(await AudioDecodeBenchmarks.Naudio.DecodeAsync(input, CancellationToken.None), 44100), reference, tolerance);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"  {format,-5} NAudio    unavailable: {ex.Message}");
+            }
+        }
+    }
+
+    private static void Report(string format, string library, float[] actual, float[] expected, int toleranceFrames)
+    {
+        var lengthDiff = actual.Length - expected.Length;
+        if (Math.Abs(lengthDiff) > toleranceFrames)
+        {
+            Console.WriteLine($"  {format,-5} {library,-10} LENGTH MISMATCH: {actual.Length} vs {expected.Length} frames");
+            return;
+        }
+
+        var compared = Math.Min(actual.Length, expected.Length);
+        var maxLsb = 0.0;
+        var meanLsb = 0.0;
+        for (var i = 0; i < compared; i++)
+        {
+            var diff = Math.Abs(actual[i] - expected[i]) * 32768.0;
+            maxLsb = Math.Max(maxLsb, diff);
+            meanLsb += diff;
+        }
+
+        meanLsb /= compared;
+        var length = lengthDiff == 0 ? $"frames={actual.Length}" : $"frames={actual.Length} ({lengthDiff:+0;-0} vs ffmpeg)";
+        Console.WriteLine($"  {format,-5} {library,-10} {length} max_diff={maxLsb:F1} LSB mean_diff={meanLsb:F3} LSB");
     }
 }

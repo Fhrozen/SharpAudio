@@ -37,12 +37,13 @@ done
 cd "$(dirname "$0")"
 
 # Per-stage ceilings used by CI (see .github/workflows/image-size-check.yml); kept here so local
-# runs report the same numbers the pipeline enforces. The aspnet base is ~240 MB, and Ubuntu's
-# ffmpeg pulls ~490 MB uncompressed (LLVM/Mesa/libplacebo/libflite/libcodec2 for optional filters),
-# so the ffmpeg stages can never fit a flat 500 MB limit.
+# runs report the same numbers the pipeline enforces. The aspnet base is ~240 MB. ffmpeg is now a
+# 3.6 MB static build from the ffmpeg-build stage instead of Ubuntu's apt package, which pulled
+# ~490 MB uncompressed (LLVM/Mesa/libplacebo/libflite/libcodec2 for optional filters). Measured
+# after the change: 471 MB (asr) and 583 MB (all), against ~457 MB for the stages without ffmpeg.
 limit_for_stage() {
     case "$1" in
-        asr|all) echo 1200 ;;
+        asr|all) echo 650 ;;
         *)       echo 500 ;;
     esac
 }
@@ -71,7 +72,7 @@ for stage in $STAGES; do
 done
 
 echo
-printf '%b\n' "${BLUE}Image sizes (per-stage limits: 500 MB, 1200 MB for the ffmpeg stages)${NC}"
+printf '%b\n' "${BLUE}Image sizes (per-stage limits: 500 MB, 650 MB for the ffmpeg stages)${NC}"
 printf '%-45s %12s %s\n' "IMAGE" "SIZE_MB" "STATUS"
 over=0
 for tag in "${built[@]}"; do

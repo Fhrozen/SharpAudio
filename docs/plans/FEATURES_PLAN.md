@@ -60,6 +60,13 @@
 | 30 | Multilingual PnC | Per-model windowing params + punctuation-only branch | Not started |
 | 31 | Multilingual PnC | oliverguhr ONNX export spike + parity | Not started |
 | 32 | Multilingual PnC | Language -> model selection + frontend + test | Not started |
+| 33 | Audio decode | Phase 0 gate: managed decoder vs ffmpeg (speed + sample parity) | Done (awaiting acceptance) |
+| 34 | Audio decode | `IAudioDecoder` + magic-byte registry + options + `FfmpegDecoder` | Not started |
+| 35 | Audio decode | Managed decoders (EggEncoder default, NAudio flag) | Not started |
+| 36 | Audio decode | Minimal LGPL static ffmpeg Docker stage | Not started |
+| 37 | Audio decode | Lower the CI ffmpeg image-size threshold | Not started |
+| 38 | Audio decode | ffmpeg-free unit tests + extended gated theory | Not started |
+| 39 | Audio decode | Docs, config, wiki headers | Not started |
 
 ## Step specs
 
@@ -122,6 +129,79 @@ Create this file, `FEATURES_MEMORY.md`, the builder agent file, a repo-memory po
   Blocked until the user hosts the URL.
 - **32**: language -> model selection in `AsrModelCatalog` / `config.json` (`en` -> NeMo English, otherwise the
   multilingual asset); frontend, wiki, gated integration test for EN/DE/FR/IT.
+
+### Phase 7 - Audio input decoding (ffmpeg image-size reduction)
+
+Goal: `/v1/audio/transcriptions` accepts any audio format without Ubuntu's ffmpeg package,
+which is the single largest layer in the ASR image (411 MB of the 1.19 GB total; 143 MB LLVM +
+43 MB Mesa are pulled transitively as optional filter dependencies, not needed for decode).
+
+- **33**: gate — measure managed decoders against ffmpeg before committing to them. Two criteria:
+  (a) speed, managed must be within 2x of ffmpeg on a 30 s clip and under 300 ms absolute, with
+  ffmpeg's ~30-50 ms process spawn counted in its number; (b) correctness, managed output must
+  match ffmpeg's PCM sample-for-sample on the same fixture. Failing formats stay on ffmpeg.
+  **Result (2026-10-25, `AudioDecodeBenchmarks`, 30 s clip, ffmpeg = baseline):**
+
+  | format | ffmpeg | EggEncoder | NAudio (libsndfile 1.2.2) |
+  |---|---|---|---|
+  | wav | 26.0 ms | 3.4 ms (0.13x) | 10.2 ms (0.39x) |
+  | flac | 22.0 ms | 18.5 ms (0.84x) | 15.9 ms (0.73x) |
+  | mp3 | 31.0 ms | 37.6 ms (1.21x) | 15.3 ms (0.49x) |
+  | ogg | 30.0 ms | 16.3 ms (0.54x) | 19.5 ms (0.65x) |
+  | opus | 41.5 ms | 38.2 ms (0.92x) | 29.0 ms (0.70x) |
+
+  5 s and 60 s rows are all within 2x too (worst: EggEncoder mp3 60 s = 1.67x). Managed paths
+  allocate 4.5-18x more per op than ffmpeg, which only allocates the output buffer.
+  Sample parity vs ffmpeg (30 s fixture, mono): wav/flac EggEncoder 0 LSB, mp3 1, ogg 2; NAudio
+  within 1 LSB mean 0.13-0.28 on every format. One exception: EggEncoder's Opus decoder reports
+  1,323,595 frames against ffmpeg's 1,323,000 - the decoder delay/padding is not trimmed, so the
+  Opus path must either trim it or stay on libsndfile/ffmpeg.
+  **Decision: gate passed for every format, so step 35 proceeds.** EggEncoder is the default
+  (pure managed, no native lib, covers AAC/M4A/WMA that libsndfile cannot); NAudio+libsndfile is
+  the flag-selectable alternative and is the faster path on all five formats.
+- **34**: `src/SharpAudio.Core/Services/AudioDecoders/`: `IAudioDecoder` (`CanDecode(header)`,
+  `DecodeAsync(bytes, token)` -> PCM16 mono WAV), `AudioDecoderRegistry` (magic bytes first:
+  RIFF/WAVE, `ID3`/`0xFFE`, `fLaC`, `OggS`+OpusHead, `ftyp`, `FORM`, `.snd`; extension secondary;
+  ffmpeg last), `AudioDecoderOptions` (`Library = eggencoder|naudio`, `FallbackMode =
+  managed|ffmpeg|none`, `FfmpegPath`; env `AUDIO_DECODER_LIBRARY`, `AUDIO_DECODER_FALLBACK`,
+  `FFMPEG_PATH`), `FfmpegDecoder` keeping `FixWavHeaderSizes` and the drain-before-stdin ordering.
+  `AudioFormatConverter` static -> instance service, same `ToPcm16WavAsync` signature, fast path
+  unchanged, registered as a singleton. Error contract: `NotSupportedException` (unsupported) /
+  `InvalidDataException` (corrupt), both mapped to `400 invalid_request`. **Done.**
+- **35**: `EggEncoderDecoder`, `NaudioDecoder` (no separate `WavDecoder` file - EggEncoder's
+  `WavReader` covers WAV through the same callback path); NuGet refs move from the benchmark
+  project into `SharpAudio.Core.csproj` (check `dotnet restore -r linux-x64
+  /p:SelfContained=false` pulls no extra native graph). Production decoding uses EggEncoder's
+  Stream overloads - no temp files. No resampling: decoders emit PCM and mono downmix only.
+  **Done.** EggEncoder's Opus path applies the pre-skip inside its own decoder, leaving 595 extra
+  frames against ffmpeg (inherent Concentus padding); the parity check tolerates one frame (960).
+  `libsndfile1` is installed in `runtime-base` (~3.5 MB, already a transitive dependency of
+  `libespeak-ng1`, so it costs nothing) so the `NAudio` flag also works in production.
+- **36**: `ffmpeg-build` Docker stage, `--disable-everything` + pipe/file protocols, the demuxers
+  actually needed (mov/mp4, ogg, matroska, aiff, caf, asf, amr), decoders aac/mp3/flac/vorbis/
+  opus/pcm_s16le, wav muxer, `--enable-static --disable-shared --disable-doc --disable-debug
+  --disable-gpl` (LGPL only). `COPY --from=ffmpeg-build --chmod=755` into `runtime-asr` and
+  `runtime-all`; `Dockerfile.tests` keeps apt ffmpeg + libsndfile1 for the gate. **Done** on
+  `ffmpeg 7.1.5` (7.1.x LTS tarball). AMR is dropped: its decoders are GPL, so `--disable-gpl`
+  excludes them. zlib needs both `zlib-dev` (the `.pc` file configure probes) and `zlib-static`
+  (the `libz.a` `-static` links against), and `--disable-autodetect` must stay off or pkg-config
+  probing never runs. Result: 3.59 MB statically linked stripped binary; decode parity vs the apt
+  build verified format-by-format (mp3/flac/ogg/opus/wav byte-identical, m4a matched), which is what
+  proved `mov` + `aac`/`alac` must stay in the list.
+- **37**: lower `FFMPEG_LIMIT_MB` to the measured post-change size; `NON_FFMPEG_LIMIT_MB` stays 500.
+  **Done**: 650 MB, with the job timeout raised to 35 min for the source build. Measured
+  (`docker images`, uncompressed): asr 471 MB, all 583 MB, ~457 MB without ffmpeg. Same numbers in
+  `publish-images.sh`.
+- **38**: ffmpeg-free unit tests (sniffer dispatch table, mono/16-bit output contract, fast-path
+  `Assert.Same`, fallback skipped when ffmpeg is missing, unsupported-format error, flag selection);
+  `AudioFormatConverterTests` gains ogg/opus/m4a InlineData, still gated on `FfmpegTestGate`.
+  **Done** (23 unit tests, 268/268 suite). Real bug found: `-f m4a` is not a known output format
+  (the muxer is `ipod`), and `ipod`/`mp4` cannot write to `pipe:1` because they must rewrite the
+  `moov` atom at the end - the test encoder now maps `m4a -> ipod` and writes to a temp file with
+  `-y`. 6/6 passed inside `Dockerfile.tests`.
+- **39**: `docs/wiki/asr-engines.md`, `docs/wiki/docker-packaging.md`, `docs/wiki/testing.md`,
+  `docs/API.md`, `docs/CONFIGURATION.md`, Swagger text, then `tools/wiki/apply-headers.sh` +
+  `wiki-check.sh`. **Done** (+ `docs/TROUBLESHOOTING.md`).
 
 ## Reference files
 

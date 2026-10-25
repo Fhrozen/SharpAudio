@@ -10,47 +10,53 @@ public static class FfmpegTestEncoder
 {
     public static async Task<byte[]> EncodeAsync(byte[] wavBytes, string format)
     {
+        // M4A/MP4 muxers must rewrite the moov atom at the end of the file, so they cannot write to
+        // a pipe. Writing the fixture to a temp file keeps every format encodable here.
+        var outputPath = Path.GetTempFileName();
+
         var startInfo = new ProcessStartInfo
         {
             FileName = "ffmpeg",
-            ArgumentList = { "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-f", format, "pipe:1" },
+            ArgumentList = { "-hide_banner", "-loglevel", "error", "-y", "-i", "pipe:0", "-f", format, outputPath },
             UseShellExecute = false,
             RedirectStandardInput = true,
-            RedirectStandardOutput = true,
             RedirectStandardError = true
         };
 
-        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start ffmpeg.");
-
-        var stdoutTask = CopyToArrayAsync(process.StandardOutput.BaseStream);
-        var stderrTask = process.StandardError.ReadToEndAsync();
-
         try
         {
-            await process.StandardInput.BaseStream.WriteAsync(wavBytes);
-            await process.StandardInput.BaseStream.FlushAsync();
+            using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start ffmpeg.");
+
+            var stderrTask = process.StandardError.ReadToEndAsync();
+
+            try
+            {
+                await process.StandardInput.BaseStream.WriteAsync(wavBytes);
+                await process.StandardInput.BaseStream.FlushAsync();
+            }
+            finally
+            {
+                process.StandardInput.Close();
+            }
+
+            var stderr = await stderrTask;
+            await process.WaitForExitAsync();
+
+            var output = File.Exists(outputPath) ? await File.ReadAllBytesAsync(outputPath) : Array.Empty<byte>();
+
+            if (process.ExitCode != 0 || output.Length == 0)
+            {
+                throw new InvalidOperationException($"Test fixture encode to '{format}' failed: {stderr}");
+            }
+
+            return output;
         }
         finally
         {
-            process.StandardInput.Close();
+            if (File.Exists(outputPath))
+            {
+                File.Delete(outputPath);
+            }
         }
-
-        var output = await stdoutTask;
-        var stderr = await stderrTask;
-        await process.WaitForExitAsync();
-
-        if (process.ExitCode != 0 || output.Length == 0)
-        {
-            throw new InvalidOperationException($"Test fixture encode to '{format}' failed: {stderr}");
-        }
-
-        return output;
-    }
-
-    private static async Task<byte[]> CopyToArrayAsync(Stream stream)
-    {
-        using var buffer = new MemoryStream();
-        await stream.CopyToAsync(buffer);
-        return buffer.ToArray();
     }
 }

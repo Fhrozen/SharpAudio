@@ -5,7 +5,7 @@ WORKDIR /src
 # Install espeak-ng (Kokoro TTS), libgomp1 (Whisper.net's native ggml-cpu library needs OpenMP),
 # and ffmpeg (audio format normalization for ASR, see AudioFormatConverterTests)
 RUN apt-get update && \
-    apt-get install -y libespeak-ng1 espeak-ng-data libgomp1 ffmpeg && \
+    apt-get install -y libespeak-ng1 espeak-ng-data libgomp1 ffmpeg libsndfile1 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 

@@ -30,6 +30,12 @@
     <PackageReference Include="NumSharp" Version="0.30.0" />
     <PackageReference Include="Whisper.net" Version="1.8.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.8.1" />
+    <!-- Managed audio decoders for the ASR upload path (docs/plans/FEATURES_PLAN.md). EggEncoder is
+         pure managed and is the default; NAudio.SoundFile is the flag-selectable alternative and needs
+         a system libsndfile, so it is only used when AUDIO_DECODER_LIBRARY=naudio. -->
+    <PackageReference Include="EggEncoder" Version="4.83.0" />
+    <PackageReference Include="NAudio.Core" Version="3.3.0" />
+    <PackageReference Include="NAudio.SoundFile" Version="3.3.0" />
   </ItemGroup>
 
   <ItemGroup>

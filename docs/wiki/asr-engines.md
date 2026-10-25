@@ -33,6 +33,14 @@ sections:
     - src/SharpAudio.Core/Services/NemotronAsrTranscriber.cs
   universal-audio-input-format-support:
     - src/SharpAudio.Core/Services/AudioFormatConverter.cs
+    - src/SharpAudio.Core/Services/AudioDecoders/AudioDecoderRegistry.cs
+    - src/SharpAudio.Core/Services/AudioDecoders/AudioFormatSniffer.cs
+    - src/SharpAudio.Core/Services/AudioDecoders/EggEncoderDecoder.cs
+    - src/SharpAudio.Core/Services/AudioDecoders/IAudioDecoder.cs
+    - src/SharpAudio.Core/Services/AudioDecoders/NaudioDecoder.cs
+    - src/SharpAudio.Core/Services/AudioDecoders/Pcm16MonoAccumulator.cs
+    - src/SharpAudio.Core/Services/AudioDecoders/FfmpegDecoder.cs
+    - src/SharpAudio.Core/Options/AudioDecoderOptions.cs
   vad-support:
     - src/SharpAudio.Core/Services/SileroVadEngine.cs
     - src/SharpAudio.Core/Services/SileroVadGate.cs
@@ -198,14 +206,23 @@ tensor contract was recovered via a throwaway C# spike (`InferenceSession.InputM
 ## Universal audio input format support
 `/v1/audio/transcriptions` doesn't assume WAV input: `Program.cs` calls
 `Services/AudioFormatConverter.cs`'s `ToPcm16WavAsync(byte[], CancellationToken)` unconditionally
-right after reading the uploaded file, before either engine sees the bytes. Shells out to `ffmpeg`
-(`-i pipe:0 -vn -ac 1 -acodec pcm_s16le -f wav pipe:1`), so any ffmpeg-decodable format (FLAC, MP3,
-OGG, WEBM, M4A, WAV, ...) works. `ffmpeg` is installed in the `Dockerfile`'s `runtime-asr`/
-`runtime-all` stages (not `runtime-tts`) and in `Dockerfile.tests`. If ffmpeg is missing or the
-input is undecodable, the endpoint returns `400 invalid_request` instead of a 500.
+right after reading the uploaded file, before either engine sees the bytes. The converter is an
+instance service (a singleton) that delegates to `AudioDecoders/AudioDecoderRegistry.cs`, which is
+the only place that knows the preference order: `AudioFormatSniffer` identifies the container from
+magic bytes first (RIFF/WAVE, `ID3`/`0xFFE`, `fLaC`, `OggS`+OpusHead, `ftyp`, `FORM`, `.snd`), with
+the extension used only as a secondary signal and only when the header is too short to sniff
+(< 12 bytes), then the first decoder that claims the input runs it. ffmpeg is the fallback for
+anything the managed decoders cannot demux (WebM/EBML, HE-AAC), and `AudioDecoderOptions.FallbackMode`
+chooses whether ffmpeg owns everything (`Ffmpeg`), only the gaps (`Managed`, the default), or nothing
+at all (`None`).
+
+Every decoder implements `IAudioDecoder` and must produce PCM16 mono WAV at the input's own sample
+rate - no resampling, mono downmix only - so both engines see exactly one shape regardless of the
+upload. `NotSupportedException` (unsupported format) and `InvalidDataException` (corrupt input) are
+the error contract, both mapped to `400 invalid_request` rather than a 500.
 
 Uploads that are already PCM16 mono 16 kHz with header sizes matching the buffer
-(`WavAudioUtils.IsPcm16Mono16kWav`) are returned unchanged, so no process is spawned — process
+(`WavAudioUtils.IsPcm16Mono16kWav`) are returned unchanged, so no decoder runs at all - process
 startup costs more than the decode itself for a short clip, and the frontend records in exactly that
 format. A file with placeholder chunk sizes is deliberately not accepted by the fast path. ffmpeg's
 output is read into an `ArrayPool` buffer that grows by doubling, which replaces the `MemoryStream`
@@ -218,6 +235,29 @@ plain unit tests (skip when ffmpeg isn't on PATH) — only caught by building `D
 a real image and running the tests inside it. Fixed: `AudioFormatConverter` patches the RIFF/data
 chunk size fields itself once the true output length is known. Full narrative:
 [ASR_IMPLEMENTATION_HISTORY.md#phase-11](../ASR_IMPLEMENTATION_HISTORY.md#phase-11--universal-audio-input-format-support-ffmpeg).
+
+**Implemented (Phase 7).** ffmpeg used to be the single largest layer in the ASR image (411 MB of
+1.19 GB, most of it optional filter dependencies), so decoding now happens in-process wherever a
+managed library can match ffmpeg. Measured gate (2026-10-25, `AudioDecodeBenchmarks`, 30 s clip,
+ffmpeg = baseline): EggEncoder is faster on WAV (0.13x), OGG (0.54x) and Opus (0.92x), slower on
+MP3 (1.21x); NAudio+libsndfile is faster on all five formats. Sample parity against ffmpeg is within
+2 LSB on every format. Default library is `EggEncoderDecoder` - pure managed, no native library, so
+it works in a minimal image, and it covers the formats libsndfile cannot open (AAC/M4A, WMA, ALAC,
+TTA, WavPack) as well as wav/mp3/flac/ogg/opus/aiff/au. `NaudioDecoder` is the flag-selectable
+alternative and the faster path, but it P/Invokes system `libsndfile`, which `runtime-base` installs
+(~3.5 MB with its linked deps, already pulled in transitively by `libespeak-ng1`) so the flag works in
+production too; libsndfile still cannot open
+AAC/M4A, so it is a per-format trade-off rather than a strict upgrade.
+EggEncoder's Opus path applies the pre-skip inside its own decoder, leaving 595 extra frames against
+ffmpeg's count - inherent Concentus padding, tolerated by the parity check (960 frames = one frame);
+the libsndfile path is exact. ffmpeg remains for formats neither library can demux.
+
+The production image carries a minimal LGPL-only static ffmpeg built in the `ffmpeg-build` Docker
+stage (3.59 MB, `--disable-everything` plus the demuxers/decoders listed there) instead of Ubuntu's
+apt package; decode parity was verified format-by-format against the apt build. Measured after the
+change: `runtime-asr` 471 MB and `runtime-all` 583 MB, against ~457 MB for the stages without
+ffmpeg. Details in [docker-packaging.md#image-stages](docker-packaging.md#image-stages); the phase
+rows are steps 33-39 in [FEATURES_PLAN.md](../plans/FEATURES_PLAN.md).
 
 ## VAD support
 `AsrModelDefinition`/`AsrModelDefinitionResponse` have `SupportsVad` (`nemotron-3.5` and
@@ -438,6 +478,9 @@ meaningful:
 | `AsrWorkerOptions__ExecutablePath` | ASR worker binary path | `./worker-asr/SharpAudio.Worker.Asr` |
 | `AsrWorkerOptions__PortRangeStart` | first ASR gRPC port to try | 50151 |
 | `AsrWorkerOptions__IdleTimeoutSeconds` | ASR worker self-termination timeout | 60 |
+| `AUDIO_DECODER_LIBRARY` | Managed decoder for uploads that the fast path doesn't cover: `EggEncoder` (default, pure managed) or `NAudio` (needs system `libsndfile`); env var overrides `AudioDecoderOptions.Library`, and an unparseable value is reported rather than silently changing behaviour | `EggEncoder` |
+| `AUDIO_DECODER_FALLBACK` | `Managed` (managed first, ffmpeg for the gaps), `Ffmpeg` (ffmpeg owns everything the fast path doesn't cover) or `None` (no ffmpeg: unsupported formats error instead of spawning a process) | `Managed` |
+| `FFMPEG_PATH` | ffmpeg executable, used only when the fallback is ffmpeg | `ffmpeg` |
 
 ## Adding a new ASR engine
 1. Add a `{Engine}AsrEngine.cs` (owns model session(s), pooled per model+directory — mirror

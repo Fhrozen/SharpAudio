@@ -632,11 +632,22 @@ fixes" section).
 threw `NotSupportedException` from `WavAudioUtils`.
 
 **Solution:** Already fixed - the endpoint now normalizes every upload to PCM16 mono WAV via
-`Services/AudioFormatConverter.cs` (shells out to `ffmpeg`) before either engine sees the bytes, so
-any ffmpeg-decodable format works. Requires the `ffmpeg` binary in the runtime image - already
-installed in the shipped `Dockerfile`'s `runtime-asr`/`runtime-all` stages. If you're running the
-API outside Docker or in a custom image, install `ffmpeg` yourself; without it, uploads fail with
-a `400 invalid_request` ("Could not decode the uploaded audio file") instead of a crash.
+`Services/AudioFormatConverter.cs`, which delegates to the decoder registry
+(`Services/AudioDecoders/`): the managed decoder named by `AUDIO_DECODER_LIBRARY` runs first
+(EggEncoder by default, pure managed so it needs nothing installed), and ffmpeg covers the formats
+it cannot demux. Undecodable or unsupported input returns a `400 invalid_request` ("Could not decode
+the uploaded audio file") instead of a crash.
+
+Two production gotchas:
+- The runtime image carries a minimal LGPL-only static ffmpeg built in the `ffmpeg-build` Docker
+  stage, not Ubuntu's apt package. It is built with `--disable-everything` plus an explicit
+  demuxer/decoder list, so a format outside that list is not available even though stock ffmpeg
+  would handle it - AMR is the clearest example, because its decoders are GPL and excluded by
+  `--disable-gpl`. If a format you need fails only through the ffmpeg fallback, add its demuxer and
+  decoder to the `ffmpeg-build` stage rather than installing the apt package.
+- `AUDIO_DECODER_LIBRARY=NAudio` P/Invokes system `libsndfile`, which `runtime-base` installs, so the
+  flag works in production. It still cannot open AAC/M4A, so that flag is a per-format trade-off
+  rather than a strict upgrade over the default EggEncoder path.
 
 ### Nemotron returns an empty transcript for non-English audio (fixed)
 

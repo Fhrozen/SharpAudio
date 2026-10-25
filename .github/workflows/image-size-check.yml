@@ -16,14 +16,16 @@ jobs:
   image-size:
     name: Build runtime stages and check sizes
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     env:
-      # Per-stage ceilings, matching publish-images.sh. The aspnet base alone is ~240 MB, and
-      # Ubuntu's ffmpeg pulls ~490 MB of optional filter dependencies (LLVM, Mesa, libplacebo,
-      # libflite, libcodec2), so the ffmpeg stages cannot fit a flat 500 MB limit.
+      # Per-stage ceilings, matching publish-images.sh. The aspnet base alone is ~240 MB. ffmpeg is
+      # now a 3.6 MB static build from the ffmpeg-build stage instead of Ubuntu's apt package, which
+      # pulled ~490 MB of optional filter dependencies (LLVM, Mesa, libplacebo, libflite, libcodec2).
+      # Measured after the change: 471 MB (asr) and 583 MB (all), against ~457 MB for the stages
+      # without ffmpeg.
       NON_FFMPEG_LIMIT_MB: 500
-      FFMPEG_LIMIT_MB: 1200
+      FFMPEG_LIMIT_MB: 650
 
     steps:
       - name: Checkout code

@@ -7,6 +7,7 @@ sections:
   unit-tests:
     - tests/SharpAudio.Api.Tests/AsrModelCatalogTests.cs
     - tests/SharpAudio.Api.Tests/AsrTranscriberRouterTests.cs
+    - tests/SharpAudio.Api.Tests/AudioDecoderTests.cs
     - tests/SharpAudio.Api.Tests/ByteRingBufferTests.cs
     - tests/SharpAudio.Api.Tests/EnginePoolTests.cs
     - tests/SharpAudio.Api.Tests/IdleTrackingAggregateTests.cs
@@ -107,6 +108,12 @@ updated: 2026-11-06
   network, no host: every ensured model is warmed, engines are skipped when `WarmEngines` is off, a
   model whose ensure failed is never warmed and the pass keeps going, at most `WarmupConcurrency`
   models are prepared at the same time, and cancellation ends the pass without throwing.
+- `AudioDecoderTests` covers the decode path without ffmpeg, which is what makes the phase-7 gate
+  reproducible on a machine that has no ffmpeg on PATH: the sniffer dispatch table (magic bytes win
+  over the extension, short headers fall back to the extension), the mono/16-bit output contract for
+  each managed library, the fast path returning the caller's buffer unchanged (`Assert.Same`), the
+  fallback being skipped when ffmpeg is unavailable, unsupported-format and corrupt-input errors, and
+  flag selection (`Library`/`FallbackMode`, including that `Ffmpeg` mode puts ffmpeg first).
 - `WikiHeaderCoverageTests` enforces the wiki-header convention described in
   [docs/LLM_WIKI.md](../LLM_WIKI.md): every mapped source file is owned by exactly one wiki file,
   every `sections:` entry points at a real heading, and each file's `// wiki:` header agrees with
@@ -137,8 +144,12 @@ updated: 2026-11-06
 
 - `tests/SharpAudio.Api.IntegrationTests`: full-stack tests via Docker (`SpeechSynthesisTests`,
   `ModelHealthTests` — including a `SERVER_MODE`-aware `/api/server-info` check,
-  `JapaneseConcurrencyTests`, `AudioFormatConverterTests` — FLAC/MP3 round-trip, gated on ffmpeg's
-  presence).
+  `JapaneseConcurrencyTests`, `AudioFormatConverterTests` — round-trip for flac/mp3/ogg/opus/m4a plus
+  the already-normalised fast path, gated on ffmpeg's presence). `Support/FfmpegTestEncoder.cs` encodes
+  a generated sine WAV into each format; two things it learned the hard way: the M4A muxer is named
+  `ipod` rather than `m4a`, and `ipod`/`mp4` cannot write to `pipe:1` ("muxer does not support non
+  seekable output") because they must rewrite the `moov` atom at the end, so the encoder writes to a
+  temp file with `-y` and reads it back.
 
 ## Benchmarks
 
@@ -155,6 +166,18 @@ gpu/model access.
 
 Baseline numbers and the confirmed quadratic shape are recorded in the session notes; the point of
 the harness is to re-measure after each refactor in the plan.
+
+`AudioDecodeBenchmarks` is the exception to the "no model, no external process" rule: it exists to
+decide whether managed decoders can replace the ffmpeg subprocess in `AudioFormatConverter`, so it
+runs ffmpeg as the baseline and needs both ffmpeg and libsndfile (present in `Dockerfile.tests`).
+When ffmpeg is missing the class is skipped by `FfmpegGate` rather than failing the run. Fixtures
+are deterministic two-tone WAVs encoded to each format by ffmpeg, so results are comparable across
+machines. `DECODE_VERIFY=1` runs a sample-parity pass instead of the benchmark: every managed
+decoder is compared against ffmpeg's PCM for the same fixture, because speed alone is not enough —
+a decoder that is fast but produces different samples changes ASR output. `--filter` needs a
+wildcard (`AudioDecodeBenchmarks*`), and artifacts land in `BenchmarkDotNet.Artifacts/results` only
+when that path is mounted into the container. Gate numbers and the decision are in
+[FEATURES_PLAN.md](../plans/FEATURES_PLAN.md).
 
 ## Running tests
 
