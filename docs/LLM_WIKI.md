@@ -126,3 +126,21 @@ itself, routed by a `*Router` class, with idle engines released periodically. Se
 No local `dotnet` CLI in this dev environment — use `./dotnet.sh <args>` (Docker-based wrapper) for
 build/test/publish, e.g. `./dotnet.sh build SharpAudio.slnx`, `./dotnet.sh test
 tests/SharpAudio.Api.Tests`.
+
+## TODO — possible future work
+
+- **C++ inference backend (image-size question, measured 2026-10-25 on `fhrozen/sharp-audio:audio-latest`,
+  1.19 GB):** moving inference to C++ is *not* an image-size lever. The inference libraries are already
+  native C++ (`libonnxruntime.so`, `libwhisper.so`/`libggml-*-whisper.so`); Whisper.net and
+  `Microsoft.ML.OnnxRuntime` are thin managed bindings over them, so a C++ worker links the same `.so` files
+  and saves nothing there. Measured split of the 170 MB `/app` layer: **100 MB native `.so`** (stays) +
+  **46 MB managed DLLs** (the only removable part). Those 46 MB only leave the image if the API is rewritten
+  too — keeping C# as the frontend wrapper/worker manager keeps `/usr/share/dotnet` (106 MB) + ICU (30 MB),
+  and a C++ worker would *add* native gRPC/protobuf (~15-25 MB, since the image currently has no native
+  gRPC — managed `Grpc.Net.Client` only) unless IPC avoids gRPC. Net effect: break-even, or slightly worse.
+  It becomes a real saving only if the whole API moves to C++ (~150 MB), which is a rewrite, not packaging.
+  The actual size levers are the `ffmpeg` apt layer (411 MB, of which ~186 MB is LLVM + mesa pulled
+  transitively for optional hwaccel filters), the 4 duplicated worker publish outputs, the multi-RID native
+  libs, and the base-image variant — see [docs/wiki/docker-packaging.md](wiki/docker-packaging.md).
+  Revisit only if a C++ engine is chosen for performance reasons (e.g. the NeMo.cpp path already referenced
+  in [docs/plans/FEATURES_PLAN.md](plans/FEATURES_PLAN.md)), not for size.

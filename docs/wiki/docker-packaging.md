@@ -8,6 +8,7 @@ covers:
   - dotnet.sh
   - dotnet.ps1
   - generate-cert.sh
+  - publish-images.sh
 sections:
   image-stages:
     - Dockerfile
@@ -18,6 +19,7 @@ sections:
     - dotnet.sh
     - dotnet.ps1
     - generate-cert.sh
+    - publish-images.sh
 updated: 2026-10-25
 ---
 
@@ -34,6 +36,15 @@ Multi-stage `Dockerfile`, 6 selectable final images sharing a common `runtime-ba
 `SharpAudio.Worker.Diar` with `-r linux-x64 --self-contained false` (workers with
 `/p:UseAppHost=true`, since `WorkerProcessManager` spawns them as executables), and `Dockerfile.tests`
 restores the whole `SharpAudio.slnx` so the new worker projects are part of the test image too.
+`-r linux-x64` is also on the five `dotnet restore` calls — with `--self-contained false`, which is
+required because `restore -r` otherwise defaults to a self-contained graph and pulls the runtime pack.
+That restriction only limits RID-aware packages (`Microsoft.ML.OnnxRuntime`); `Whisper.net.Runtime`
+still copies native libs for all 10 supported RIDs because its `PackageCopyToOutput` ItemGroups are
+gated on the target framework (`Contains('-')`) rather than the RID, so `backend-build` prunes every
+`runtimes/<rid>` except `runtimes/linux-x64` after publishing (~49 MB on the current image). Publish
+calls also pass `/p:DebugType=none /p:DebugSymbols=false /p:GenerateDocumentationFile=false` to keep
+`.pdb` and the XML doc files (overridden from `true` in `SharpAudio.Core`/`SharpAudio.Api`) out of the
+outputs.
 `runtime-base` installs `libespeak-ng1`/`espeak-ng-data` (Kokoro) + `libgomp1` (Whisper.net's
 native `ggml-cpu` library needs OpenMP). `runtime-asr`/`runtime-music`/`runtime-diar`/`runtime-all`
 set `ENV LD_LIBRARY_PATH` to include each worker's `runtimes/linux-x64` — **required** for
@@ -41,7 +52,9 @@ Whisper.net's native libs to load at all (see "Known fixes" below); `runtime-asr
 install `ffmpeg` (universal audio input format support — see
 [docs/wiki/asr-engines.md](asr-engines.md)). Each stage sets its own
 `<Section>__ExecutablePath` and `SERVER_MODE` (`tts`/`asr`/`music`/`diar`/`all` — see
-[worker-core.md#server-mode-values](worker-core.md#server-mode-values)). `docker-compose.yml` passes
+[worker-core.md#server-mode-values](worker-core.md#server-mode-values)). Worker outputs are copied
+with `COPY --from=backend-build --chmod=755` instead of a `RUN chmod +x`, so the exec bit is set
+inside the COPY layer rather than creating an overlayfs copy-up layer. `docker-compose.yml` passes
 through `SERVER_MODE` + `AsrWorkerOptions__*`/`MusicWorkerOptions__*`/`DiarWorkerOptions__*` env vars
 and has commented example services for single-purpose deployments using the matching stage. It also
 maps an optional HTTPS port (`HOST_HTTPS_PORT:HTTPS_PORT`, both default `5769`) and mounts
@@ -62,6 +75,11 @@ images".
   `dotnet.ps1` is the Windows equivalent.
 - `generate-cert.sh` — produces the self-signed LAN-hostname cert that `docker-compose.yml` mounts at
   `/certs`; pairs with the `Kestrel__Certificates__Default__*` env vars described above.
+- `publish-images.sh` — builds each `runtime-*` stage and tags it `audio-<stage>` (matching the
+  commented compose services), with `--registry`/`--prefix` (default `fhrozen/sharp-audio`), optional
+  `--push`, `--stages`, and a closing size table that exits non-zero when a stage exceeds its ceiling
+  (500 MB for `tts`/`music`/`diar`, 1200 MB for the `ffmpeg` stages — the same numbers
+  `.github/workflows/image-size-check.yml` enforces).
 - `docker/mkcert/` — an alternative cert source: a small image that runs `mkcert` and emits the
   CA + leaf files the compose service expects, for teams that already trust `mkcert` rather than a
   hand-generated self-signed cert.

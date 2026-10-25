@@ -1,0 +1,66 @@
+name: Image Size Check
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+      - develop
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'publish-images.sh'
+      - '.github/workflows/image-size-check.yml'
+
+jobs:
+  image-size:
+    name: Build runtime stages and check sizes
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      # Per-stage ceilings, matching publish-images.sh. The aspnet base alone is ~240 MB, and
+      # Ubuntu's ffmpeg pulls ~490 MB of optional filter dependencies (LLVM, Mesa, libplacebo,
+      # libflite, libcodec2), so the ffmpeg stages cannot fit a flat 500 MB limit.
+      NON_FFMPEG_LIMIT_MB: 500
+      FFMPEG_LIMIT_MB: 1200
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build every runtime stage
+        run: |
+          for stage in tts asr music diar all; do
+            docker build --target "runtime-${stage}" -t "sharp-audio-check:audio-${stage}" .
+          done
+
+      - name: Report sizes
+        run: |
+          # Normalize the value `docker images` prints (B/kB/MB/GB) to whole MB so the numbers
+          # match what `docker images` / `docker system df` show, not the compressed inspect .Size.
+          size_mb() {
+            docker images "$1" --format '{{.Size}}' | awk '{
+              s = $0; gsub(/ /, "", s);
+              match(s, /[0-9.]+/); v = substr(s, 1, RLENGTH); u = substr(s, RLENGTH + 1);
+              if (u == "GB") v *= 1024; else if (u == "kB") v /= 1024; else if (u == "B") v /= 1048576;
+              printf "%d", v
+            }'
+          }
+          failed=0
+          for stage in tts asr music diar all; do
+            image="sharp-audio-check:audio-${stage}"
+            mb=$(size_mb "$image")
+            case "$stage" in
+              asr|all) limit=$FFMPEG_LIMIT_MB ;;
+              *)       limit=$NON_FFMPEG_LIMIT_MB ;;
+            esac
+            echo "audio-${stage} | ${mb} MB | limit ${limit} MB"
+            if [ "$mb" -gt "$limit" ]; then
+              echo "::error::audio-${stage} is ${mb} MB (> ${limit} MB)"
+              echo '--- layers ---'
+              docker history --no-trunc "$image"
+              failed=1
+            fi
+          done
+          exit "$failed"

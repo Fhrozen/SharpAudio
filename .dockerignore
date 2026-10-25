@@ -9,3 +9,18 @@ test-results/
 .vs/
 .vscode/
 .github/
+
+# Not referenced by any Dockerfile stage — keeping them out shrinks the build context
+# (out_refs/ alone is ~1 GB on this machine).
+out_refs/
+tools/
+docs/
+assets/
+certs/
+BenchmarkDotNet.Artifacts/
+docker/
+tests/
+**/*.md
+**/*.ps1
+**/*.sh
+

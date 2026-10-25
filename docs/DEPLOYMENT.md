@@ -116,9 +116,9 @@ curl http://localhost:5768/api/server-info   # confirms which of TTS/ASR are act
 
 ### Choosing a Server Mode / Image Variant
 
-`SERVER_MODE` (`tts` | `asr` | `both`, default `tts`) controls which endpoints/workers a running
-container serves. To also ship a smaller, single-purpose image instead of building/running the
-default multi-purpose one, build with `docker build --target <stage>`:
+`SERVER_MODE` (`tts` | `asr` | `music` | `diar` | `all`, default `tts`) controls which
+endpoints/workers a running container serves. To ship a smaller, single-purpose image instead of
+the default multi-purpose one, build with `docker build --target <stage>`:
 
 ```bash
 # TTS-only image (smaller, no Whisper/Nemotron dependencies loaded)
@@ -127,12 +127,57 @@ docker build --target runtime-tts -t sharp-audio:tts .
 # ASR-only image
 docker build --target runtime-asr -t sharp-audio:asr .
 
+# Music-only / diarization-only images
+docker build --target runtime-music -t sharp-audio:music .
+docker build --target runtime-diar -t sharp-audio:diar .
+
 # Both (default target if omitted)
 docker build --target runtime-all -t sharp-audio:all .
 ```
 
 Run each with the matching `SERVER_MODE` env var. See `docker-compose.yml` for commented-out
 example `sharp-audio-tts`/`sharp-audio-asr` services using this pattern.
+
+#### Publishing per-stage tags
+
+`./publish-images.sh` builds all five stages and tags them `audio-<stage>` so the published tags
+match the commented services in `docker-compose.yml`:
+
+```bash
+./publish-images.sh                       # build only, prints a size table
+./publish-images.sh --push                # build + push fhrozen/sharp-audio:audio-{tts,asr,music,diar,all}
+./publish-images.sh --registry registry.example.com --prefix sharp-audio --push
+./publish-images.sh --stages asr          # one stage only
+```
+
+The script exits non-zero if any stage exceeds its ceiling (500 MB for `tts`/`music`/`diar`,
+1200 MB for the `ffmpeg` stages), so local runs report the same numbers CI enforces via
+`.github/workflows/image-size-check.yml`.
+
+#### Image size budget
+
+Measured on the current build (`docker images`, uncompressed content size): `runtime-tts`,
+`runtime-music` and `runtime-diar` are ~457 MB each, `runtime-asr` ~1.02 GB and `runtime-all`
+~1.11 GB. The `aspnet:10.0-preview` base accounts for ~240 MB of that, and Ubuntu's `ffmpeg` pulls
+~490 MB of optional filter dependencies (LLVM, Mesa, libplacebo, libflite, libcodec2, libx265) that
+SharpAudio does not use — so a static/minimal ffmpeg build is the largest remaining lever, followed
+by the duplicated `libonnxruntime.so` (~16.5 MB per worker output, 5 copies in `runtime-all`).
+`docker history --no-trunc <tag>` is the way to attribute growth to a layer.
+
+#### Model cache: bind mount vs anonymous volume
+
+`Dockerfile` declares `VOLUME ["/cache"]`. If you run the container without `-v`/`bind mount` for
+`/cache`, Docker creates an **anonymous volume** and the model cache persists across container
+restarts but is easy to lose on `docker run --rm` and is not visible in your project folder. Prefer
+the explicit bind mount used by `docker-compose.yml`:
+
+```bash
+docker run -d -v "$PWD/model-cache:/cache" -v "$PWD/assets:/app/assets:ro" \
+  -p 5768:5768 fhrozen/sharp-audio:audio-all
+```
+
+To find and clean up anonymous volumes: `docker volume ls` (they appear as long hex names) and
+`docker volume prune`.
 
 ---
 
