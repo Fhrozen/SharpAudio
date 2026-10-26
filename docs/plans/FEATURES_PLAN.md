@@ -67,6 +67,11 @@
 | 37 | Audio decode | Lower the CI ffmpeg image-size threshold | Not started |
 | 38 | Audio decode | ffmpeg-free unit tests + extended gated theory | Not started |
 | 39 | Audio decode | Docs, config, wiki headers | Not started |
+| 40 | Word sync | Gate: does Whisper.net expose per-token timings? | Not started |
+| 41 | Word sync | `TranscriptionWord` model + engine word timings | Not started |
+| 42 | Word sync | Proto/API `words` + worker mapping + `docs/API.md` | Not started |
+| 43 | Word sync | Frontend karaoke highlight driven by the player clock | Not started |
+| 44 | Word sync | Tests + wiki + wrap-up | Not started |
 
 ## Step specs
 
@@ -203,6 +208,33 @@ which is the single largest layer in the ASR image (411 MB of the 1.19 GB total;
   `docs/API.md`, `docs/CONFIGURATION.md`, Swagger text, then `tools/wiki/apply-headers.sh` +
   `wiki-check.sh`. **Done** (+ `docs/TROUBLESHOOTING.md`).
 
+### Phase 8 - Word-level timestamps (karaoke sync)
+
+Scope is the **offline ASR tab only** (user decision): the result panel already has a player, so word
+highlighting hangs off the player clock. Live transcription is excluded - its lines carry client
+wall-clock timestamps, not audio-relative ones, so there is nothing to sync against.
+
+- **40**: gate before writing any code. `WhisperAsrEngine` currently builds `TranscriptionSegment` from
+  `segment.Start`/`segment.End` only. Confirm whether the pinned Whisper.net version exposes per-token
+  word timings (`whisper_full_get_token_word`-style) through its public API. If it does not, the
+  fallback is proportional timing: split the segment span across words by character length, and label
+  the API response as approximate. Record the answer here before step 41.
+- **41**: `Models/TranscriptionWord.cs` - `record TranscriptionWord(int Id, double Start, double End,
+  string Text, int SegmentId)`; word timings attached to the existing `TranscriptionSegment` (which
+  keeps its own `Start`/`End`). Only the Whisper engine fills them; Nemotron segments stay word-less
+  until token alignment is added as a follow-up, so the frontend must handle `words == null`.
+- **42**: `transcription.proto` - `TranscriptionWordProto` and a repeated `words` field on
+  `TranscriptionSegmentProto` (next free tag), plus `TranscriptionResult`/`AudioTranscriptionRequest`
+  (`IncludeWords` alongside `IncludeSegments`) and the worker mapping in
+  `WorkerTranscriptionService`. `docs/API.md` is already stale about segments (it claims worker mode
+  returns empty segments; it does map them) - fix that in the same pass.
+- **43**: frontend. `types.ts` gains `TranscriptionWord`; `WaveformPlayer.vue` already emits
+  `timeupdate` and accepts `segments` (the seam built in 2026-10-26), so `TranscriptionResult.vue`
+  renders each segment as word spans and marks the active one from the emitted clock. No new player
+  code - the player is the clock source, and clicking the waveform already seeks via `dragToSeek`.
+- **44**: unit tests (word splitting + proportional fallback determinism, proto round-trip),
+  `docs/wiki/frontend.md` + `docs/wiki/asr-engines.md`, `apply-headers.sh` + `wiki-check.sh`.
+
 ## Reference files
 
 - VAD: `src/SharpAudio.Api/Services/SileroVadEngine.cs`, `SileroVadGate.cs`, `SegmentBoundaryPolicy.cs`, `SegmentMerger.cs`
@@ -211,3 +243,6 @@ which is the single largest layer in the ASR image (411 MB of the 1.19 GB total;
 - Multi-session ONNX pattern: `SupertonicTtsEngine.cs`; routing: `TtsSynthesizerRouter.cs`; workers: `WorkerProcessManager.cs`
 - NeMo.cpp refs: `out_refs/NeMo-Speech.cpp/src/asr/{vad,pnc,diar}/`, `conversion/{vad,pnc,diarization}.py`
 - Stable Audio: `out_refs/stable-audio-3-small-music-onnx/` (README, `config.json`, `onnx/`, `tokenizer/`)
+- Word sync / frontend: `frontend/src/components/WaveformPlayer.vue` (player clock + karaoke seam),
+  `frontend/src/components/TranscriptionResult.vue`, `frontend/src/types.ts`,
+  `out_refs/supertonic-3/preset-texts.js` (source of `frontend/src/preset-texts.ts`)

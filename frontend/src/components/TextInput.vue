@@ -126,10 +126,17 @@ onMounted(async () => {
   padding: 0.75rem 1rem;
   font-size: 1.5rem;
   min-height: 120px;
+  /* Capped so multi-paragraph script presets scroll inside the box
+     instead of growing the page and adding an external scrollbar. */
+  max-height: 40vh;
   outline: none;
   font-family: inherit;
   line-height: 1.6;
   overflow-y: auto;
+  scrollbar-color: #333 #1a1a1a;
+  scrollbar-width: thin;
+  /* Script presets are multi-paragraph; keep the paragraph breaks. */
+  white-space: pre-wrap;
   transition: border-color 0.2s;
 }
 

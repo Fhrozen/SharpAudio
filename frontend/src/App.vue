@@ -1,6 +1,6 @@
 <!-- wiki: frontend#app-vue -->
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import type { TtsModel, SynthesisRequest, SynthesisMetrics, TextPreset, StatusType, AsrModel, TranscriptionMetrics, TranscriptionSegment, ServerInfo } from './types'
 import { presetTexts } from './preset-texts'
 
@@ -32,6 +32,7 @@ const headerSubtitle = computed(() => {
 
 const models = ref<TtsModel[]>([])
 const audioUrl = ref<string | null>(null)
+const asrAudioUrl = ref<string | null>(null)
 const error = ref('')
 const loading = ref(false)
 const statusMessage = ref('')
@@ -135,9 +136,19 @@ async function loadModels() {
   }
 }
 
+function revokeObjectUrl(url: string | null) {
+  if (url) URL.revokeObjectURL(url)
+}
+
+onBeforeUnmount(() => {
+  revokeObjectUrl(audioUrl.value)
+  revokeObjectUrl(asrAudioUrl.value)
+})
+
 async function synthesize() {
   loading.value = true
   error.value = ''
+  revokeObjectUrl(audioUrl.value)
   audioUrl.value = null
   
   updateStatus('loading', 'Generating', 'Synthesizing speech...')
@@ -316,6 +327,10 @@ async function transcribe() {
   asrError.value = ''
   transcriptionText.value = null
   transcriptionSegments.value = []
+
+  // Object URL of the uploaded file, so the result panel can replay it.
+  revokeObjectUrl(asrAudioUrl.value)
+  asrAudioUrl.value = URL.createObjectURL(asrForm.file)
 
   updateAsrStatus('loading', 'Transcribing', 'Transcribing audio...')
 
@@ -546,6 +561,7 @@ onMounted(async () => {
                   :text="transcriptionText"
                   :metrics="transcriptionMetrics"
                   :segments="transcriptionSegments"
+                  :audio-url="asrAudioUrl"
                   :loading="asrLoading"
                 />
               </div>

@@ -28,6 +28,17 @@
   step 8). 119 unit tests, gated golden test 2/2 (13 cases + word grouping), python reference 34/34.
 - Spike script: `tools/music/spike_ort_load.py` (+ `tools/music/requirements.txt`).
 
+### Frontend (2026-10-26, user-requested, not a plan step)
+
+- `frontend/src/components/WaveformPlayer.vue` is now the single player for both tabs (TTS + ASR), built
+  on `wavesurfer.js ^7.12.9` (bars + timeline + minimap + hover, `minPxPerSec`, `dragToSeek`, own
+  horizontal scrollbar). `AudioPlayer.vue` keeps only the metrics/download shell and embeds it; the ASR
+  result panel gets a player from an object URL of the uploaded file held in `App.vue` (object URLs are
+  now revoked on replacement/unmount - they were leaking before).
+- Karaoke word sync is **deferred to Phase 8** (steps 40-44). The seam is `WaveformPlayer`'s
+  `timeupdate` emit + `segments` prop. Decisions: offline ASR tab only, Whisper first (Nemotron token
+  alignment is a follow-up), no word data in the API yet.
+
 ## Pending user inputs
 
 - Hosted URLs for exported Sortformer ONNX (needed from step 11/13).

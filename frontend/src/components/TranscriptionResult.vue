@@ -2,11 +2,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { TranscriptionMetrics, TranscriptionSegment } from '../types'
+import WaveformPlayer from './WaveformPlayer.vue'
 
 const props = defineProps<{
   text: string | null
   metrics: TranscriptionMetrics
   segments?: TranscriptionSegment[]
+  audioUrl?: string | null
   loading?: boolean
 }>()
 
@@ -38,7 +40,14 @@ async function copyText() {
     <p>Your transcription will appear here</p>
   </div>
 
-  <div v-if="text" class="transcription-result-container">
+  <div v-if="text || audioUrl" class="transcription-result-container">
+    <WaveformPlayer
+      :audio-url="audioUrl ?? null"
+      :loading="loading"
+      :segments="segments"
+      :show-download="false"
+    />
+
     <div class="audio-result-metrics">
       <div class="metric">
         <span class="metric-value">{{ metrics.processingTime }}</span>
@@ -137,6 +146,9 @@ async function copyText() {
   border: 1px solid #333333;
   border-radius: 0.25rem;
   padding: 1rem;
+  /* Inside the capped segment list this row stays pinned at the bottom. */
+  position: sticky;
+  bottom: 0;
 }
 
 .transcription-text {
@@ -168,6 +180,12 @@ async function copyText() {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  /* Capped so a long transcript scrolls inside the panel instead of growing
+     the page and adding an external scrollbar. */
+  max-height: 40vh;
+  overflow-y: auto;
+  scrollbar-color: #333 #1a1a1a;
+  scrollbar-width: thin;
 }
 
 .transcription-segment-row {

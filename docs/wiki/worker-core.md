@@ -26,7 +26,7 @@ sections:
     - src/SharpAudio.Core/Worker/WorkerTaskDescriptor.cs
   server-mode-values:
     - src/SharpAudio.Core/Worker/ServerMode.cs
-updated: 2026-10-25
+updated: 2026-10-26
 ---
 
 # SharpAudio Wiki — Worker Core

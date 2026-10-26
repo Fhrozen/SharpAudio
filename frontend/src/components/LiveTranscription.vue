@@ -1,6 +1,6 @@
 <!-- wiki: frontend#components -->
 <script setup lang="ts">
-import { ref, onBeforeUnmount } from 'vue'
+import { ref, watch, nextTick, onBeforeUnmount, type Ref } from 'vue'
 import type { StreamMessage } from '../types'
 
 const props = defineProps<{
@@ -16,6 +16,10 @@ const liveText = ref('')
 const committedLines = ref<{ text: string; timestamp: string; endpointFinal?: boolean }[]>([])
 const statusMessage = ref('')
 const errorMessage = ref('')
+const textBox: Ref<HTMLElement | null> = ref(null)
+// While the user is at the bottom, new lines keep the box scrolled to the newest
+// segment; scrolling up releases the stick so earlier lines can be read.
+const stickToBottom = ref(true)
 
 let mediaStream: MediaStream | null = null
 let audioContext: AudioContext | null = null
@@ -74,10 +78,22 @@ function formatClock(date: Date): string {
   return date.toTimeString().slice(0, 8)
 }
 
+function handleScroll(e: Event) {
+  const el = e.target as HTMLElement
+  stickToBottom.value = el.scrollTop + el.clientHeight >= el.scrollHeight - 8
+}
+
+watch([committedLines, liveText], async () => {
+  if (!stickToBottom.value) return
+  await nextTick()
+  if (textBox.value) textBox.value.scrollTop = textBox.value.scrollHeight
+})
+
 async function startStreaming(stream: MediaStream) {
   mediaStream = stream
   liveText.value = ''
   committedLines.value = []
+  stickToBottom.value = true
   statusMessage.value = 'Connecting...'
 
   audioContext = new AudioContext({ sampleRate: 16000 })
@@ -189,7 +205,12 @@ onBeforeUnmount(() => {
     <div v-if="statusMessage" class="live-status">{{ statusMessage }}</div>
     <div v-if="errorMessage" class="live-error">{{ errorMessage }}</div>
 
-    <div v-if="committedLines.length || liveText || isRecording" class="live-text-box">
+    <div
+      v-if="committedLines.length || liveText || isRecording"
+      ref="textBox"
+      class="live-text-box"
+      @scroll="handleScroll"
+    >
       <div v-for="(line, idx) in committedLines" :key="idx" class="segment-line">
         <span class="segment-timestamp">[{{ line.timestamp }}]</span> {{ line.text }}
         <span v-if="line.endpointFinal" class="endpoint-mark" title="Committed because the speaker went quiet">⌁</span>
@@ -249,6 +270,12 @@ onBeforeUnmount(() => {
   border-radius: 0.25rem;
   padding: 1rem;
   min-height: 3rem;
+  /* Capped so a long session scrolls inside the box rather than pushing the
+     page taller and adding an external scrollbar. */
+  max-height: 40vh;
+  overflow-y: auto;
+  scrollbar-color: #333 #0a0a0a;
+  scrollbar-width: thin;
   color: #ffffff;
   white-space: pre-wrap;
 }

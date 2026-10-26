@@ -20,7 +20,7 @@ sections:
     - dotnet.ps1
     - generate-cert.sh
     - publish-images.sh
-updated: 2026-10-25
+updated: 2026-10-26
 ---
 
 # SharpAudio Wiki — Docker Packaging

@@ -18,6 +18,7 @@ sections:
     - frontend/src/components/StatusMessage.vue
     - frontend/src/components/TextInput.vue
     - frontend/src/components/TranscriptionResult.vue
+    - frontend/src/components/WaveformPlayer.vue
   audio-worklets:
     - frontend/src/audio-worklets/pcm-capture-processor.js
   types:
@@ -28,7 +29,7 @@ sections:
     - frontend/src/main.js
     - frontend/src/env.d.ts
     - frontend/src/preset-texts.ts
-updated: 2026-10-24
+updated: 2026-10-26
 ---
 
 # SharpAudio Wiki — Frontend
@@ -62,7 +63,9 @@ subtitle is computed from `serverInfo` (TTS-only/ASR-only/both wording).
   field into `transcriptionText`. Also renders a `<LiveTranscription>` block for models with
   `supportsStreaming` — see [docs/wiki/asr-engines.md](asr-engines.md) for the streaming
   contract/known issues; `LiveTranscription.vue` handles mic/tab audio capture and the WebSocket
-  client itself.
+  client itself. `App.vue` additionally keeps an object URL of the uploaded file (`asrAudioUrl`) so the
+  result panel can replay it after transcription; object URLs are revoked on replacement and on
+  unmount (`revokeObjectUrl`) — previously the TTS blob URL was never revoked.
 
 ## Components
 | Component | Purpose | Scope |
@@ -70,14 +73,39 @@ subtitle is computed from `serverInfo` (TTS-only/ASR-only/both wording).
 | `ModelSelector.vue` | Dropdown; prop type loosened to a structural `{ name, displayName }[]` so it's reused for both `TtsModel[]` and `AsrModel[]` | both |
 | `LanguageSelector.vue` | Clickable tag list; reused for ASR models' `supportedLanguages`, shows an "Auto-detect" chip when `supportsLanguageAutoDetect` | both |
 | `SpeakerSelector.vue` | Clickable tag list | TTS |
-| `TextInput.vue` | Contenteditable + presets | TTS |
+| `TextInput.vue` | Contenteditable + presets; box is capped (`max-height: 40vh`) with an internal scrollbar and `white-space: pre-wrap` so multi-paragraph presets scroll inside the panel instead of growing the page | TTS |
 | `ParameterControls.vue` | Speed/quality sliders + generate button | TTS |
-| `AudioPlayer.vue` | Playback + metrics + download | TTS |
+| `AudioPlayer.vue` | Metrics + download shell; playback is delegated to `WaveformPlayer.vue` | TTS |
+| `WaveformPlayer.vue` | wavesurfer.js waveform + transport (see below) | both |
 | `AudioFileInput.vue` | `accept="audio/*"` file picker, `v-model="File \| null"` | ASR |
-| `TranscriptionResult.vue` | Copyable text block + metrics row; reuses `AudioPlayer`'s `.audio-result-metrics`/`.metric`/`.metric-value`/`.metric-label` CSS class names for visual consistency (Vue scoped styles don't cascade cross-component) | ASR |
-| `LiveTranscription.vue` | Mic/tab audio capture (`getUserMedia`/`getDisplayMedia`), `AudioWorkletNode` PCM16 resampling, WebSocket client for `/v1/audio/transcriptions/stream` | ASR |
+| `TranscriptionResult.vue` | Player + copyable text block + metrics row; reuses `AudioPlayer`'s `.audio-result-metrics`/`.metric`/`.metric-value`/`.metric-label` CSS class names for visual consistency (Vue scoped styles don't cascade cross-component); segment list is capped at `max-height: 40vh` with an internal scrollbar and a sticky copy row | ASR |
+| `LiveTranscription.vue` | Mic/tab audio capture (`getUserMedia`/`getDisplayMedia`), `AudioWorkletNode` PCM16 resampling, WebSocket client for `/v1/audio/transcriptions/stream`; text box is capped at `max-height: 40vh` and auto-scrolls to the newest line while the user is stuck to the bottom | ASR |
 | `StatusMessage.vue` | Alert banner, one instance per tab | both |
 | `AppHeader.vue` | Title/subtitle | both |
+
+### Waveform player (wavesurfer.js)
+
+`WaveformPlayer.vue` is the one player, embedded by both `AudioPlayer.vue` (TTS) and
+`TranscriptionResult.vue` (ASR), so the two tabs share the same visual language.
+
+- Dependency: `wavesurfer.js ^7.12.9` (BSD-3-Clause); types ship in the package, no `@types` needed.
+  Import paths that typecheck under `moduleResolution: "bundler"` are `wavesurfer.js` and
+  `wavesurfer.js/dist/plugins/{timeline,minimap,hover}.js`.
+- Bar visualizer (`barWidth: 3`, `barGap: 2`, `barRadius: 2`, `normalize`, `minPxPerSec: 40`,
+  `dragToSeek`) with three plugins: Timeline (second marks, monospace `#666`), Minimap (whole-clip
+  overview with the current viewport window), Hover (time label). Dark palette is passed through the
+  plugin options because the renderer draws inside a shadow root.
+- Time scroller: wavesurfer's own horizontal scroll (`autoScroll` while playing) plus a thin dark
+  scrollbar on the host (`::part(scroll)`), so long clips zoom without an external page scrollbar.
+  Styling split: the waveform host needs `::part()` (shadow DOM), the plugin containers we pass as our
+  own divs are light DOM and reachable with `:deep()`.
+- Lifecycle: `create()` on mount, `load(url)`/`empty()` on `audioUrl` change, `destroy()` on unmount.
+  `on()` returns an unsubscribe function; listeners cover `ready`, `timeupdate`, `play`, `pause`,
+  `finish`, `error`.
+- **Karaoke seam (not implemented)**: the component emits `timeupdate` and accepts `segments`, which is
+  where word-level highlighting will hang off. Word timestamps do not exist in the API yet — see
+  Phase 8 in [docs/plans/FEATURES_PLAN.md](../plans/FEATURES_PLAN.md). Live transcription is excluded
+  (its lines carry client wall-clock timestamps, not audio-relative ones).
 
 ## Audio worklets
 
@@ -98,17 +126,20 @@ time/punctuation policy).
 ## Build/dev
 `vite.config.js` proxies `/api/*` and `/v1/*` to the backend in dev (WebSocket connections are
 **not** proxied by Vite — they connect directly from the browser to `window.location.host`). Build:
-`vue-tsc && vite build` → `dist/`, copied into the API's `wwwroot` at Docker build time. No pnpm
-preinstalled in the dev container — `npm install -g pnpm` first, then `pnpm install && pnpm run
-build`.
+`vue-tsc && vite build` → `dist/`, copied into the API's `wwwroot` at Docker build time. Runtime
+dependencies are `vue` and `wavesurfer.js` only. No pnpm preinstalled in the dev container — `npm
+install -g pnpm` first, then `pnpm install && pnpm run build`.
 
 ## Entry point and presets
 
 - `frontend/src/main.js` — mounts the app; the only runtime wiring, so it is where a global plugin,
   error handler or telemetry hook would go.
 - `frontend/src/env.d.ts` — Vite client types plus the `VITE_*` env-var shape used by the app.
-- `frontend/src/preset-texts.ts` — the `TextPreset` list rendered by `TextInput.vue`; adding a preset
-  here is the only change needed, no component edit.
+- `frontend/src/preset-texts.ts` — the `TextPreset` content rendered by `TextInput.vue`: 31 languages ×
+  3 presets (`quote`, `paragraph`, `script`), copied verbatim from
+  `out_refs/supertonic-3/preset-texts.js` (the Supertone/supertonic-3 HF Space) so the texts stay
+  byte-identical to the reference; `script` values are multi-paragraph template literals. Adding a
+  preset here is the only change needed, no component edit.
 
 ## Capability discovery
 `GET /api/server-info` drives which panel(s)/tabs are shown; each panel's model list still comes
