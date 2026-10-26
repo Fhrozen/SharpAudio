@@ -4,20 +4,24 @@ topic: Docker packaging, image stages and dev/build scripts
 covers:
   - Dockerfile
   - Dockerfile.tests
+  - Dockerfile.frontend
   - docker/**
   - dotnet.sh
   - dotnet.ps1
+  - frontend.sh
   - generate-cert.sh
   - publish-images.sh
 sections:
   image-stages:
     - Dockerfile
     - Dockerfile.tests
+    - Dockerfile.frontend
     - docker/mkcert/Dockerfile
     - docker/mkcert/entrypoint.sh
   build-and-dev-scripts:
     - dotnet.sh
     - dotnet.ps1
+    - frontend.sh
     - generate-cert.sh
     - publish-images.sh
 updated: 2026-10-26
@@ -99,12 +103,33 @@ transitive dependency of `libespeak-ng1`, so the measured stage sizes do not cha
 EggEncoder path needs nothing installed. `Dockerfile.tests` installs both apt `ffmpeg` and
 `libsndfile1` because the decode gate compares the managed decoders against the full ffmpeg build.
 
+### Frontend image
+
+`Dockerfile.frontend` is a separate two-stage image (`frontend-deps` → `frontend-check`) so the
+Vue toolchain can be checked on hosts with no node/pnpm: `frontend-deps` copies
+`package.json`/`pnpm-lock.yaml`/`pnpm-workspace.yaml` and runs
+`pnpm install --ignore-scripts --no-frozen-lockfile` (the lockfile is not authoritative - see
+[docs/wiki/frontend.md](frontend.md)), and `frontend-check` layers the install plus the source
+and runs `pnpm run build` (`vue-tsc && vite build`) as its entrypoint. `COREPACK_HOME` is pinned
+to `/opt/corepack` and copied between stages so the pnpm binary is cached in the image instead of
+re-downloaded at runtime; `corepack enable pnpm` is repeated in the final stage because those
+symlinks belong to that stage's filesystem. `node:24-alpine` is also the base of the main
+`Dockerfile`'s `frontend-build` stage, whose `dist/` output is copied into the API image's
+`wwwroot`.
+
 ## Build and dev scripts
 
 - `dotnet.sh` — the Docker-based `dotnet` wrapper this repo standardizes on, since there is no local
   `dotnet` CLI in the dev environment. It runs the SDK image with the workspace mounted and passes
   arguments straight through, so `./dotnet.sh build SharpAudio.slnx` behaves like `dotnet build`.
   `dotnet.ps1` is the Windows equivalent.
+- `frontend.sh` — the pnpm equivalent of `dotnet.sh`: runs `corepack pnpm` on `node:24-alpine`
+  with `frontend/` mounted, the corepack cache in `.docker-cache/corepack`, and the same
+  uid/gid mapping. `./frontend.sh install`, `run typecheck`, `run build`; `run dev` also
+  publishes Vite's port (`-p 5173:5173`) and passes `--host 0.0.0.0` so the dev server is
+  reachable from the host. The pnpm store is deliberately not mounted - pnpm falls back to
+  `node_modules/.pnpm-store` when its store would land on a different filesystem than the bind
+  mount, so `frontend/node_modules` (gitignored) is the dependency cache.
 - `generate-cert.sh` — produces the self-signed LAN-hostname cert that `docker-compose.yml` mounts at
   `/certs`; pairs with the `Kestrel__Certificates__Default__*` env vars described above.
 - `publish-images.sh` — builds each `runtime-*` stage and tags it `audio-<stage>` (matching the

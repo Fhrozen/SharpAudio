@@ -89,9 +89,26 @@ while IFS=$'\t' read -r slug anchor path; do
       changed=$((changed + 1))
       ;;
     '')
-      if [ "$dry_run" = 1 ]; then echo "would create: $path -> $header"; else
-        printf '%s\n' "$header" > "$file"; echo "created: $path -> $header"; fi
-      changed=$((changed + 1))
+      if [ ! -s "$file" ]; then
+        if [ "$dry_run" = 1 ]; then echo "would create: $path -> $header"; else
+          printf '%s\n' "$header" > "$file"; echo "created: $path -> $header"; fi
+        changed=$((changed + 1))
+      else
+        # Blank line at the header slot in a non-empty file: insert the header, never
+        # overwrite the file (an empty `existing` here used to truncate the whole file).
+        if [ "$dry_run" = 1 ]; then
+          echo "would insert at line $slot: $path -> $header"
+        else
+          tmp="$(mktemp)"
+          head -n $((slot - 1)) "$file" > "$tmp"
+          printf '%s\n' "$header" >> "$tmp"
+          tail -n +"$slot" "$file" >> "$tmp"
+          chmod "$(stat -c '%a' "$file")" "$tmp"
+          mv "$tmp" "$file"
+          echo "inserted at line $slot: $path -> $header"
+        fi
+        changed=$((changed + 1))
+      fi
       ;;
     *)
       if [ "$dry_run" = 1 ]; then

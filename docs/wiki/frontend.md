@@ -127,8 +127,11 @@ time/punctuation policy).
 `vite.config.js` proxies `/api/*` and `/v1/*` to the backend in dev (WebSocket connections are
 **not** proxied by Vite — they connect directly from the browser to `window.location.host`). Build:
 `vue-tsc && vite build` → `dist/`, copied into the API's `wwwroot` at Docker build time. Runtime
-dependencies are `vue` and `wavesurfer.js` only. No pnpm preinstalled in the dev container — `npm
-install -g pnpm` first, then `pnpm install && pnpm run build`.
+dependencies are `vue` and `wavesurfer.js` only. There is no node/pnpm on the dev host, so run the
+toolchain through Docker: `./frontend.sh install`, then `./frontend.sh run typecheck`
+(`vue-tsc --noEmit`), `run build`, or `run dev` (Vite on `http://localhost:5173`) - see
+[docs/wiki/docker-packaging.md](docker-packaging.md). CI and `./tests/run-tests.sh frontend` run the
+same install + typecheck + build via `Dockerfile.frontend`.
 
 ## Entry point and presets
 

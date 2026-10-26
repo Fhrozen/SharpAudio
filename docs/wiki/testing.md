@@ -186,8 +186,10 @@ when that path is mounted into the container. Gate numbers and the decision are 
 - Build: `./tests/run-tests.sh build` compiles the whole `SharpAudio.slnx` — Core, the API, every
   worker executable and the benchmark project — so a project that no test run covers still fails CI.
   `all` runs this build first, before the test categories.
-- Frontend: `cd frontend && pnpm install && pnpm run build` (runs `vue-tsc --noEmit` then `vite
-  build`); no pnpm preinstalled in the dev container - install via `npm install -g pnpm` first.
+- Frontend: `./tests/run-tests.sh frontend` runs pnpm install + `vue-tsc --noEmit` + `vite build`
+  in `Dockerfile.frontend` (`node:24-alpine`), so no host node/pnpm is needed; `all` includes it.
+  For a quick local check use `./frontend.sh install` then `./frontend.sh run typecheck` / `run build`.
+  CI's `frontend` job runs the same three steps and `frontend/**` is in the workflow's `paths:` filter.
 - Wiki convention: `WikiHeaderCoverageTests` checks that every mapped source file is owned by exactly
   one `docs/wiki/*.md` `sections:` entry, that every anchor is a real heading, and that each file's
   one-line `wiki:` header matches. Staleness of the `updated` date needs git history, so it is checked

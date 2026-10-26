@@ -3,7 +3,7 @@
 import type { SynthesisMetrics } from '../types'
 import WaveformPlayer from './WaveformPlayer.vue'
 
-const props = defineProps<{
+defineProps<{
   audioUrl: string | null
   metrics: SynthesisMetrics
   loading?: boolean

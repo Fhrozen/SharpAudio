@@ -95,5 +95,15 @@ services:
     profiles:
       - test
 
+  # Frontend checks: pnpm install + vue-tsc typecheck + vite build inside node:24-alpine,
+  # so the Vue toolchain runs on hosts without node/pnpm (see Dockerfile.frontend).
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      target: frontend-check
+    profiles:
+      - test
+
 volumes:
   model-cache:

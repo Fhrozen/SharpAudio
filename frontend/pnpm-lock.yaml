@@ -11,6 +11,9 @@ importers:
       vue:
         specifier: ^3.5.13
         version: 3.5.34(typescript@5.9.3)
+      wavesurfer.js:
+        specifier: ^7.12.9
+        version: 7.12.12
     devDependencies:
       '@vitejs/plugin-vue':
         specifier: ^5.2.1
@@ -554,6 +557,9 @@ packages:
       typescript:
         optional: true
 
+  wavesurfer.js@7.12.12:
+    resolution: {integrity: sha512-fyKNuREQTliCl4b9w7pUzpFXQIkX5tcdYu1o6vBdH+NlUXvTxshvfbG2hj8OxDevzQNZlDTHzZGyAT3FhuutWw==}
+
 snapshots:
 
   '@babel/helper-string-parser@7.27.1': {}
@@ -963,3 +969,5 @@ snapshots:
       '@vue/shared': 3.5.34
     optionalDependencies:
       typescript: 5.9.3
+
+  wavesurfer.js@7.12.12: {}

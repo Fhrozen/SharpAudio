@@ -1,0 +1,21 @@
+# wiki: docker-packaging#image-stages
+
+# Frontend test image: installs pnpm dependencies and runs the Vue typecheck + build.
+# Kept separate from the main Dockerfile so `./tests/run-tests.sh frontend` can run it
+# standalone on machines without node/pnpm; the main Dockerfile repeats the same steps
+# to copy `dist/` into the API image.
+
+FROM node:24-alpine AS frontend-deps
+ENV COREPACK_HOME=/opt/corepack
+WORKDIR /app
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
+RUN corepack enable pnpm && pnpm install --ignore-scripts --no-frozen-lockfile
+
+FROM node:24-alpine AS frontend-check
+ENV COREPACK_HOME=/opt/corepack
+WORKDIR /app
+COPY --from=frontend-deps /opt/corepack /opt/corepack
+COPY --from=frontend-deps /app ./
+COPY frontend/ ./
+RUN corepack enable pnpm
+ENTRYPOINT ["pnpm", "run", "build"]

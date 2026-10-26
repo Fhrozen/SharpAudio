@@ -9,6 +9,7 @@ on:
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'frontend/**'
       - 'docs/wiki/**'
       - '*.slnx'
       - '*.sln'
@@ -200,10 +201,37 @@ jobs:
           path: test-results/integration-test-results.trx
           retention-days: 30
   
+  frontend:
+    name: Frontend Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Enable pnpm via corepack
+        run: corepack enable pnpm
+
+      - name: Install frontend dependencies
+        run: corepack pnpm install --ignore-scripts --no-frozen-lockfile
+        working-directory: frontend
+
+      - name: Typecheck frontend
+        run: corepack pnpm run typecheck
+        working-directory: frontend
+
+      - name: Build frontend
+        run: corepack pnpm run build
+        working-directory: frontend
+
   test-report:
     name: Test Report
     runs-on: ubuntu-latest
-    needs: [unit-tests, integration-tests]
+    needs: [unit-tests, integration-tests, frontend]
     if: always()
     
     steps:
