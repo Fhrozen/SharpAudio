@@ -1,7 +1,6 @@
 // wiki: asr-engines#universal-audio-input-format-support
 using NAudio.Wave;
 using NAudio.SoundFile;
-using SharpAudio.Core.Options;
 
 namespace SharpAudio.Core.Services.AudioDecoders;
 
@@ -21,10 +20,7 @@ public sealed class NaudioDecoder : IAudioDecoder
 
     private readonly Lazy<bool> _available;
 
-    public NaudioDecoder(AudioDecoderOptions options)
-    {
-        _available = new Lazy<bool>(CheckAvailable, true);
-    }
+    public NaudioDecoder() => _available = new Lazy<bool>(CheckAvailable, true);
 
     public string Name => "naudio";
 
@@ -55,7 +51,9 @@ public sealed class NaudioDecoder : IAudioDecoder
         }
         catch (SoundFileException ex)
         {
-            throw new NotSupportedException("libsndfile could not open this audio file.", ex);
+            // The format was already claimed by CanDecode, so a file that fails to open is corrupt
+            // input rather than an unsupported format.
+            throw new InvalidDataException("libsndfile could not open this audio file.", ex);
         }
 
         using (reader)

@@ -225,6 +225,7 @@ const asrForm = reactive({
   language: '',
   enableVad: false,
   enableEndpointing: false,
+  punctuate: false,
   segmentSeconds: 10,
   file: null as File | null
 })
@@ -344,6 +345,9 @@ async function transcribe() {
     }
     if (asrForm.enableVad) {
       payload.append('use_vad', 'true')
+    }
+    if (asrForm.punctuate) {
+      payload.append('punctuate', 'true')
     }
     if (showTimestamps.value) {
       payload.append('response_format', 'verbose_json')
@@ -542,6 +546,11 @@ onMounted(async () => {
                 <label v-if="showTimestamps" class="min-duration-field">
                   Min segment duration (s)
                   <input type="number" step="0.1" min="0.1" v-model.number="minSegmentDuration" />
+                </label>
+
+                <label class="vad-toggle">
+                  <input type="checkbox" v-model="asrForm.punctuate" />
+                  Punctuate output
                 </label>
               </div>
 

@@ -3,7 +3,7 @@
 # The apt ffmpeg package costs ~411 MB on the runtime image (measured): Ubuntu's build links
 # optional hardware-acceleration and filter dependencies transitively (libLLVM 143 MB, Mesa 43 MB,
 # libavcodec 33 MB), none of which a pipe-in/WAV-out normalization needs. A --disable-everything
-# build with only the components the ASR fallback path uses is ~15 MB.
+# build with only the components the ASR fallback path uses is 3.59 MB.
 # LGPL-only (decision recorded in docs/plans/FEATURES_PLAN.md): --disable-gpl drops the GPL parts,
 # which is why the AMR decoders are absent - MP3 *decoding* is LGPL, only the encoder is GPL.
 # Static musl so the binary carries no runtime dependency and can be COPYed straight into the

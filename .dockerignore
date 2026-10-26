@@ -24,3 +24,6 @@ docker/
 **/*.ps1
 **/*.sh
 
+# The ASR integration corpus is a markdown fixture that the test image must contain.
+!tests/SharpAudio.Api.IntegrationTests/TestData/*.md
+

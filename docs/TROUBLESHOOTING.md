@@ -649,6 +649,17 @@ Two production gotchas:
   flag works in production. It still cannot open AAC/M4A, so that flag is a per-format trade-off
   rather than a strict upgrade over the default EggEncoder path.
 
+### An M4A upload fails with "max_sfb exceeds the number of scalefactor bands" (fixed)
+
+**Cause:** EggEncoder's AAC decoder carries only the 44.1 kHz and 48 kHz scalefactor-band tables and
+applies them at every sample rate, so a 16 kHz M4A reads a band count its tables do not contain.
+
+**Solution:** Already fixed - `EggEncoderDecoder.CanDecode` reads the rate out of the file's `esds`
+descriptor and declines anything outside 44.1/48 kHz, so the registry hands the upload to ffmpeg.
+Before the gate, a perfectly valid upload was rejected, because the failure looked like corrupt input
+rather than an unsupported format. With `AUDIO_DECODER_FALLBACK=None` there is no decoder left for
+such a file, so that combination still returns `400 invalid_request`.
+
 ### Nemotron returns an empty transcript for non-English audio (fixed)
 
 **Cause:** `NemotronLanguages.Resolve` defaulted an unset/unrecognized `language` to lang_id `0`

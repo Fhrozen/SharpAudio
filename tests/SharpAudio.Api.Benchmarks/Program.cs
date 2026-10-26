@@ -431,10 +431,11 @@ public class AudioDecodeBenchmarks
         }
     }
 
-    internal static readonly AudioDecoderOptions Options = new();
+    // The baseline is the ffmpeg-first path, so the mode is pinned here rather than taken from the default.
+    internal static readonly AudioDecoderOptions Options = new() { FallbackMode = AudioDecoderFallbackMode.Ffmpeg };
     internal static readonly AudioFormatConverter FfmpegConverter = new(new AudioDecoderRegistry([], new FfmpegDecoder(Options), Options));
     internal static readonly EggEncoderDecoder Egg = new();
-    internal static readonly NaudioDecoder Naudio = new(Options);
+    internal static readonly NaudioDecoder Naudio = new();
 
     [Benchmark(Baseline = true)]
     public Task<byte[]> Ffmpeg() => FfmpegConverter.ToPcm16WavAsync(_input, CancellationToken.None);

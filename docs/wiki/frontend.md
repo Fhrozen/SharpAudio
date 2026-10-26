@@ -56,8 +56,9 @@ subtitle is computed from `serverInfo` (TTS-only/ASR-only/both wording).
 - **TTS panel** (unchanged since pre-ASR): form state (`model`, `speaker`, `language`, `speed`,
   `input`, `quality`) in a `reactive()`, calls `POST /v1/audio/speech` via plain `fetch()`, reads
   metrics from response headers.
-- **ASR panel**: `asrForm` reactive (`model`, `language`, `enableVad`, `enableEndpointing`, `file: File | null`);
-  `transcribe()` builds a `FormData` (`file`, `model`, optional `language`, `use_vad`) and `POST`s
+- **ASR panel**: `asrForm` reactive (`model`, `language`, `enableVad`, `enableEndpointing`, `punctuate`,
+  `file: File | null`); `transcribe()` builds a `FormData` (`file`, `model`, optional `language`, `use_vad`,
+  `punctuate`) and `POST`s
   to `/v1/audio/transcriptions`; reads `X-Processing-Time`/`X-RTF`/`X-Audio-Duration`/
   `X-Character-Count` response headers into `transcriptionMetrics`, and the JSON body's `text`
   field into `transcriptionText`. Also renders a `<LiveTranscription>` block for models with

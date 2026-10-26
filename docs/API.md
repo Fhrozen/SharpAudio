@@ -359,10 +359,9 @@ min_segment_duration=0.5       (optional)
 }
 ```
 Abbreviated compared to OpenAI's own `verbose_json` shape (only `id`/`start`/`end`/`text` per
-segment - no `tokens`/`avg_logprob`/etc.). **Worker-mode note**: segment timestamps are currently
-only populated when the server runs ASR in-process (`AsrWorkerOptions__Enabled=false`) - in worker
-mode (the default), `segments` is returned as an empty array since the worker's gRPC protocol
-doesn't carry segment data yet.
+segment - no `tokens`/`avg_logprob`/etc.). Segments are populated in both modes: the worker's gRPC
+response carries them (`include_segments` on the request, `TranscriptionSegmentProto` on the reply),
+so worker mode and in-process mode return the same shape.
 
 **Response Headers:**
 ```
@@ -386,6 +385,32 @@ X-Character-Count: 52         # length of the returned text
   }
 }
 ```
+
+---
+
+### Stream Live Transcription (WebSocket)
+
+```
+GET /v1/audio/transcriptions/stream
+```
+
+WebSocket upgrade endpoint for real-time transcription. Query params:
+
+| Param | Required | Default | Notes |
+|---|---|---|---|
+| `model` | Yes | - | ASR model ID |
+| `language` | No | auto-detect | Language hint |
+| `use_vad` | No | `false` | `true`/`1`; enables VAD gating of chunks |
+| `enable_endpointing` | No | `VadOptions.EnableEndpointing` (`false`) | `true`/`1`; commits the current segment when trailing silence reaches `VadOptions.StopHistoryEouMs` instead of waiting for the time/punctuation policy. Honoured only when `use_vad` is on, since endpointing needs VAD's per-chunk speech decision |
+| `segment_seconds` | No | `10` | Max seconds of audio before the current segment is force-committed, clamped to `[5,30]`; committed sooner on sentence-ending punctuation |
+
+After upgrading, send binary frames of raw 16-bit PCM mono audio at 16 kHz (no WAV or container
+header). The server replies with JSON text frames scoped to the current segment only:
+`{"type":"partial","text":"..."}` as text becomes available, and `{"type":"segment","text":"..."}`
+once a segment is committed (`"endpoint_final":true` when that commit came from trailing silence).
+Send `{"type":"end"}` (or close the socket) to finish; the server sends one
+`{"type":"final","text":"..."}` for the trailing segment before closing. Streaming responses are
+not punctuated by PnC. Works in both in-process and worker mode.
 
 ---
 
@@ -754,11 +779,9 @@ client = OpenAI(
 ## Future Enhancements
 
 - [ ] Audio streaming (chunked transfer)
-- [ ] Additional audio formats (mp3, opus, flac)
 - [ ] Batch synthesis endpoint
 - [ ] SSML support
 - [ ] Voice cloning
-- [ ] Real-time WebSocket API
 - [ ] Audio post-processing (effects, normalization)
 - [ ] Rate limiting and quota management
 - [ ] API key authentication

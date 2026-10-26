@@ -5,9 +5,26 @@
 
 ## Current state
 
-- Last completed step: **33** (Phase 7 audio-decode gate: `AudioDecodeBenchmarks` + sample-parity
+- Last completed step: **10** (PnC frontend checkbox, gated engine golden test, wiki pass) — awaiting
+  acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding the
+  batch to `MaxLength` (see Gotchas).
+- Next step: **11** (diar), blocked on hosted Sortformer ONNX URLs; step 40's gate question is still
+  unanswered.
+- Re-review pass (2026-10-26, the 17 drift items): docs/wiki/plan/memory now agree with code. One real
+  bug found and fixed — `WorkerProcess` liveness on a released handle (see Gotchas). Remaining drift is
+  informational: `IAudioDecoder`/`AudioDecoderOptions` are registered unconditionally while
+  `AudioFormatConverter` is registered only under `mode.Asr`; `IPncEnginePool` is consumed in-process
+  only; `FfmpegGate` in the benchmarks is an intentional documented copy of `FfmpegTestGate`.
+  Verification: build clean, wiki check 229 mapped files, unit 274/274, frontend typecheck + build.
+  Two findings, both now closed: `.dockerignore` `**/*.md` excluded the ASR corpus fixture (fixed with a
+  negation), and EggEncoder rejected ffmpeg-produced 16 kHz m4a (see Gotchas) — fixed by the sample-rate
+  gate, so the integration suite is **Passed 29 / Failed 0 / Skipped 18** and the m4a case now falls back
+  to ffmpeg as intended.
+- Step 10 left the plan tracker stale in the other direction: rows 34-39 say "Not started" while their
+  step specs say Done; row 10 now says Done (awaiting acceptance).
+- Previously: step **33** (Phase 7 audio-decode gate: `AudioDecodeBenchmarks` + sample-parity
   verifier, run inside `Dockerfile.tests`). Both criteria passed on all five formats, so step 35
-  (managed decoders in `SharpAudio.Core`) is in scope; numbers in [FEATURES_PLAN.md](FEATURES_PLAN.md#phase-7---audio-input-decoding-ffmpeg-image-size-reduction).
+  (managed decoders in `SharpAudio.Core`) was in scope; numbers in [FEATURES_PLAN.md](FEATURES_PLAN.md#phase-7---audio-input-decoding-ffmpeg-image-size-reduction).
   User decisions locked for this phase: LGPL-only ffmpeg build, source build of a minimal ffmpeg,
   both decoder libraries behind a runtime flag with **EggEncoder as default** and NAudio as the
   flag-selectable alternative, benchmark gate first.
@@ -20,8 +37,18 @@
   on HF, so the export spike is gone and step 6 is just recording IO names. WordPiece is dropped; the
   tokenizer is unigram SentencePiece behind `ITokenizer` (user chose "ITokenizer + SentencePiece/unigram
   first"), so the multilingual phase is now additional languages only.
-- Next step: **10** (frontend `punctuate` checkbox, `docs/wiki/asr-engines.md`, gated integration
-  test). User stopped after step 9, so permission is needed before starting it.
+- Step 10 (2026-10-26, awaiting acceptance): frontend `punctuate` checkbox + payload field,
+  `docs/wiki/asr-engines.md` PnC section, gated engine golden test. User stopped after step 9 and gave
+  permission for step 10 with three decisions: change the code default of `AudioDecoderOptions.FallbackMode`
+  to **Managed** (the wiki env table already says Managed; the code still says `Ffmpeg` and is not yet
+  changed), keep `amr` documented as **ffmpeg-only**, and start with step 10.
+- Test counts are stale throughout this file: the real numbers are **228 test methods / 274 test cases**
+  across 40 files in the two test projects. The old 119 / 106 / 160 split no longer holds
+  (`WikiHeaderCoverageTests` is one theory inside the unit project, not a separate suite).
+- Step 38's log row overstates its coverage: the sniffer dispatch table, registry preference/fallback-mode
+  and converter tests exist, but there is **no** corrupt-input `InvalidDataException` test, no NAudio
+  output-contract test, and no `Library` flag-selection test (that logic lives in `Program.cs`), and
+  `config.json` has no `AudioDecoderOptions` sample section.
 - Step 7 revision (user-requested, 2026-10-25): pieces grouped per word, special pieces can never match
   input text, `MaxPieceLength` excludes specials, byte-fallback support, performance work, normalization
   ownership decided (tokenizer stays parity-only; the engine pre-lowercases and strips punctuation in
@@ -183,9 +210,11 @@
   Options are per-call so diarization passes its own thresholds (106 unit tests pass).
 - `VadSegmenter` padding can push a span past the end of the buffer, so `VadSpanTranscriber.Slice` clamps to
   the audio length.
-- One VAD engine instance is shared across requests, so span transcription runs behind a `SemaphoreSlim(1,1)`
-  gate in both `WhisperAsrTranscriber` and `WorkerTranscriptionService`; `VadEndpointer` fires once per
-  silence run and re-arms only when `lastSpeechMs` advances.
+- Span transcription runs behind the `SemaphoreSlim(1,1)` in `VadPipeline`, which owns
+  `EnginePool<ISileroVadEngine>` and hands the gate to `VadSpanTranscriber` (held for segmentation only);
+  the older per-caller gate wording is superseded, and a VAD engine is no longer evicted when the active
+  ASR model changes. `VadEndpointer` fires once per silence run and re-arms only when `lastSpeechMs`
+  advances.
 - `SileroVadGate.LastChunkHadSpeech` is the per-chunk decision the streaming session feeds the endpointer,
   so endpointing does not run the model twice on the same chunk. Endpoint commits take the whole pending
   range (the utterance ended, so the last word is complete); time/punctuation commits still hold back a
@@ -209,8 +238,55 @@
   `PncEngine.Apply` is guarded by a lock because the tokenizer reuses its DP buffers.
 - PnC models live in a separate `pncModels` config section and catalog, so `/v1/models` and
   `ModelHealthTests` are unaffected. Streaming is left unpunctuated (partial text), documented.
+  `PunctuatingTranscriber` is registered only for in-process ASR; in worker mode the same step runs inside
+  the worker, so the decorator must not run twice.
+- Indexing a 2-D `Tensor<T>` with a single index is read as a flat position and throws
+  `IndexOutOfRangeException`; the label outputs here are `[1, sequence]`, so read `[0, i + 1]`.
+- **Padding the batch to `MaxLength` changes the predictions** for the real tokens (verified against the
+  reference: cap rows differ for `▁hello`, `▁the`, `▁quick`, `▁fox`). The batch must be built at the window
+  length, so `PadId` is never used by `Predict`.
+- Golden expectations must be the reference run on **engine-cleaned** input: `PncInputCleaner` strips
+  punctuation before tokenizing, so `U.S.A.` is scored as `usa` and the engine cannot reproduce the input's
+  own dots (`PncInputCleanerTests` already asserts that behaviour).
+- `PncModelTestGate` now has two gates: `PNC_TOKENIZER_MODEL` (tokenizer file only) and `PNC_MODEL_DIR`
+  (whole bundle). `docker-compose.test.yml` mounts `./model-cache` but not `./out_refs`, so the bundle gate
+  needs an explicit `docker run -e PNC_MODEL_DIR=...`.
+- xunit does not show `Console.WriteLine` at default verbosity — probe output needs
+  `--logger "console;verbosity=detailed"`, or run the comparison as a python script instead.
+- `WorkerProcessManagerTests.A_dead_worker_is_respawned_on_the_next_request` failed 4 of 5 runs: the exit
+  monitor disposes the `Process` handle while another caller still holds the `WorkerProcess`, so
+  `IsAlive => !Process.HasExited` threw `InvalidOperationException`. Fixed by recording liveness on the
+  wrapper (`_released` + guarded `IsAlive`); 14 consecutive clean runs afterwards, plus a deterministic
+  test for the released-handle case.
+- `./tests/run-tests.sh` reads only `$1`, so `unit --build` silently ignores `--build`; the test image
+  COPYs source at build time, so after source edits rebuild it explicitly
+  (`docker compose -f docker-compose.test.yml build unit-tests`) or stack traces show stale line numbers.
+- A property body needs an accessor (`get { }`) — statements alone are CS1014.
+- `.dockerignore` has `**/*.md`, which also excludes the ASR corpus fixture
+  `tests/SharpAudio.Api.IntegrationTests/TestData/test_text.md` read by `AsrTestCorpus`; the negation
+  `!tests/SharpAudio.Api.IntegrationTests/TestData/*.md` is required or the test image throws
+  `DirectoryNotFoundException`.
+- EggEncoder's AAC decoder has scalefactor-band tables only for 44.1/48 kHz (50 and 15 entries) and applies
+  them at every sample rate, so a ffmpeg-produced 16 kHz m4a upload failed with
+  `InvalidDataException("max_sfb exceeds the number of scalefactor bands...")` — which maps to HTTP 400
+  instead of falling back to ffmpeg. Its check is `>=` where ffmpeg uses `>` (`ff_aac_num_swb_128` is 15 at
+  both 44100 and 16000), so a valid file is rejected. **The fill-element hypothesis is dead**: a `-bitexact`
+  16 kHz file still throws, and a fixture that keeps max_sfb below 15 fails later at Huffman (wrong band
+  boundaries for the rate). Fixed by reading `sampling_frequency_index` from the `esds` descriptor in
+  `CanDecode` — the gate has to live there, because `CanDecode` is the only hook the registry has for
+  fallback (a decode-time throw surfaces as a 400).
+- MP4 box offsets that tripped the descriptor walk: `minf` is a plain container (no version/flags), `stsd`
+  is a full box plus entry count, the `mp4a` sample entry has **28** fixed bytes before its children, `esds`
+  is a full box, and `mdat` is not. Descriptor sizes use the expandable 7-bit-per-byte form, and ES_Descriptor
+  / DecoderConfigDescriptor have fixed fields before their children, so a naive tag+size walk lands on
+  `objectTypeIndication` instead of DecoderSpecificInfo.
+- Piping a heredoc Python script through the shell mangles it (line wrapping injects text into
+  f-strings); write the script to a file instead.
 
 ## Step log
+
+> Paths in rows 1-9 are as-of that step; service, model, contract and proto files have since moved to
+> `src/SharpAudio.Core/`.
 
 | Step | Date | Summary | Files touched |
 |---|---|---|---|
@@ -225,6 +301,7 @@
 | 7 | 2026-10-25 | `ITokenizer` + `UnigramSentencePieceTokenizer` (protobuf `.model` reader, per-word DP max-score with vocab-order tie-break, unk runs merged, name-based special ids); revised after the first pass was not accepted: pieces grouped per word (`TokenWord`), special pieces never match text, `MaxPieceLength` excludes specials, byte-fallback flag, normalization ownership, lazy-children flat trie + reused DP buffers; spike corpus 34/34, 119 unit tests, gated golden test 2/2 (13 cases + word grouping); plan/memory/wiki updated for the Phase C model decision | src/SharpAudio.Api/Services/Pnc/ITokenizer.cs, src/SharpAudio.Api/Services/Pnc/SentencePieceModelReader.cs, src/SharpAudio.Api/Services/Pnc/UnigramSentencePieceTokenizer.cs, tests/SharpAudio.Api.Tests/UnigramSentencePieceTokenizerTests.cs, tests/SharpAudio.Api.IntegrationTests/Support/PncModelTestGate.cs, tests/SharpAudio.Api.IntegrationTests/PncTokenizerGoldenTests.cs, tools/pnc/spike_tokenizer.py, docs/wiki/testing.md, docs/plans/FEATURES_PLAN.md, docs/plans/FEATURES_MEMORY.md |
 | 8 | 2026-10-25 | `PncEngine` over pure pieces: `PncModelConfig`, `PncConfigReader` (quote-aware flow lists so a comma label survives), `PncInputCleaner` (engine-owned pre-lowercasing/punctuation strip), `PncWindowPlanner` (`MaxLength - 2`, first window unoverlapped), `IPncPredictor` + `OnnxPncPredictor` (reads the four outputs by name, slices `[1:length-1]`), `PncCollector` (overlap-half trimming, pre label at `charStart`, cap indexed by absolute char index, ACRONYM per-char periods, post label written before the SBD flush); collector rules verified against `punctuators` and confirmed empirically with ORT 1.20.1; 26 new unit tests with fake predictions (145 total), integration baseline unchanged | src/SharpAudio.Api/Services/Pnc/PncModelConfig.cs, src/SharpAudio.Api/Services/Pnc/PncConfigReader.cs, src/SharpAudio.Api/Services/Pnc/PncInputCleaner.cs, src/SharpAudio.Api/Services/Pnc/PncWindowPlanner.cs, src/SharpAudio.Api/Services/Pnc/OnnxPncPredictor.cs, src/SharpAudio.Api/Services/Pnc/PncCollector.cs, src/SharpAudio.Api/Services/Pnc/PncEngine.cs, tests/SharpAudio.Api.Tests/PncConfigReaderTests.cs, tests/SharpAudio.Api.Tests/PncInputCleanerTests.cs, tests/SharpAudio.Api.Tests/PncWindowPlannerTests.cs, tests/SharpAudio.Api.Tests/PncCollectorTests.cs, tests/SharpAudio.Api.Tests/PncEngineTests.cs, docs/wiki/pnc.md, docs/plans/FEATURES_PLAN.md, docs/plans/FEATURES_MEMORY.md |
 | 9 | 2026-10-25 | PnC wiring: `PncModelDefinition` + `IPncModelCatalog`/`PncModelCatalog` (reads `pncModels`, optional config path, empty name -> default), `IPncEnginePool`/`PncEnginePool` (lazy per-model engine, last-access, `TryReleaseEngine`), `PncTextApplier` (join sentences, punctuate text and each segment keeping Id/Start/End), `PunctuatingTranscriber` decorator (in-process), worker application after segment merge (worker mode) so it never runs twice, `punctuate`/`pnc_model` form fields, proto fields 25-27, `IModelCache` PnC overload, `config.json` `pncModels` entry, streaming left unpunctuated; 15 new unit tests with fakes (160 total), integration baseline unchanged | src/SharpAudio.Api/Models/PncModelDefinition.cs, src/SharpAudio.Api/Services/Pnc/IPncModelCatalog.cs, src/SharpAudio.Api/Services/Pnc/PncModelCatalog.cs, src/SharpAudio.Api/Services/Pnc/PncEnginePool.cs, src/SharpAudio.Api/Services/Pnc/PncTextApplier.cs, src/SharpAudio.Api/Services/Pnc/PunctuatingTranscriber.cs, src/SharpAudio.Api/Services/Pnc/PncEngine.cs, src/SharpAudio.Api/Contracts/AudioTranscriptionRequest.cs, src/SharpAudio.Api/Services/IModelCache.cs, src/SharpAudio.Api/Services/ModelCache.cs, src/SharpAudio.Api/Services/AsrWorkerProxyTranscriber.cs, src/SharpAudio.Api/Protos/transcription.proto, src/SharpAudio.Api/Program.cs, src/SharpAudio.Worker.Asr/Program.cs, src/SharpAudio.Worker.Asr/Services/WorkerTranscriptionService.cs, src/SharpAudio.Api/config.json, tests/SharpAudio.Api.Tests/PncModelCatalogTests.cs, tests/SharpAudio.Api.Tests/PncTextApplierTests.cs, tests/SharpAudio.Api.Tests/PunctuatingTranscriberTests.cs, tests/SharpAudio.Api.Tests/SpeechEndpointTests.cs, docs/wiki/pnc.md, docs/wiki/backend-architecture.md, docs/wiki/testing.md, docs/API.md, docs/CONFIGURATION.md, docs/plans/FEATURES_PLAN.md, docs/plans/FEATURES_MEMORY.md |
+| 10 | 2026-10-26 | PnC frontend + gated engine test: `punctuate` checkbox in the ASR panel and the field added to the FormData payload; `PncModelTestGate` extended with the `PNC_MODEL_DIR` bundle gate; `PncEngineGoldenTests` (the only test that exercises `OnnxPncPredictor` with real weights) found and fixed two bugs — 2-D label tensors read with a single index, and padding the batch to `MaxLength` changing predictions for the real tokens; golden expectations are the reference applied to engine-cleaned text; temporary probe test deleted; wiki pass (new `pnc` section in asr-engines, `pnc-engine-golden-test` in testing, frontend form line, pnc config path + Tests pointer); unit 268/268, integration baseline unchanged, frontend typecheck + build pass | frontend/src/App.vue, tests/SharpAudio.Api.IntegrationTests/PncEngineGoldenTests.cs, tests/SharpAudio.Api.IntegrationTests/Support/PncModelTestGate.cs, src/SharpAudio.Core/Services/Pnc/OnnxPncPredictor.cs, docs/wiki/{testing,asr-engines,frontend,pnc}.md, docs/plans/FEATURES_PLAN.md, docs/plans/FEATURES_MEMORY.md |
 | 33 | 2026-10-25 | Phase 7 gate run in the test image: `AudioDecodeBenchmarks` (ffmpeg baseline vs EggEncoder vs NAudio/libsndfile, wav/mp3/flac/ogg/opus x 5/30/60 s, deterministic two-tone fixture encoded by ffmpeg) + `DECODE_VERIFY=1` sample-parity pass. Managed wins or ties on every format except mp3 (1.21x); sample parity within 2 LSB except EggEncoder Opus, which reports 1,323,595 frames against ffmpeg's 1,323,000 (decoder delay not trimmed). Gate passed -> step 35 proceeds. Also fixed a real regression: commit `f5d3b78` put `tests/` in `.dockerignore` while `Dockerfile.tests` COPYs it, so the test image could not build at all. | tests/SharpAudio.Api.Benchmarks/Program.cs, tests/SharpAudio.Api.Benchmarks/SharpAudio.Api.Benchmarks.csproj, Dockerfile.tests, .dockerignore, docs/plans/FEATURES_PLAN.md, docs/plans/FEATURES_MEMORY.md, docs/wiki/testing.md, docs/wiki/asr-engines.md |
 | 34 | 2026-10-25 | Decoder abstraction: `IAudioDecoder` (PCM16 mono WAV contract, no resampling), `AudioFormatSniffer` (magic bytes first, extension only when the header is < 12 bytes), `AudioDecoderRegistry` (the only place that knows preference order; ffmpeg first in `Ffmpeg` mode), `AudioDecoderOptions` + env overrides, `FfmpegDecoder` (availability probe, `FixWavHeaderSizes`, drain-before-stdin), `Pcm16MonoAccumulator`. `AudioFormatConverter` static -> instance singleton, same `ToPcm16WavAsync` signature, fast path unchanged | src/SharpAudio.Core/Services/AudioDecoders/{IAudioDecoder,AudioFormatSniffer,AudioDecoderRegistry,FfmpegDecoder,Pcm16MonoAccumulator}.cs, src/SharpAudio.Core/Options/AudioDecoderOptions.cs, src/SharpAudio.Core/Services/AudioFormatConverter.cs, src/SharpAudio.Api/Program.cs, docs/wiki/asr-engines.md |
 | 35 | 2026-10-25 | Managed decoders behind the same contract: `EggEncoderDecoder` (default, pure managed, Stream overloads so no temp files) and `NaudioDecoder`. Two API traps: EggEncoder codec statics have no `CancellationToken` overload, and `ReadInterleavedSamples` returns samples PER channel, so only `samples * channels` integers of the buffer are valid. Opus pre-skip is applied inside EggEncoder's own decoder; 595 residual frames are inherent Concentus padding (parity tolerance 960). `libsndfile1` is installed in `runtime-base` (~3.5 MB: 566 kB package + linked libs, already a transitive dependency of `libespeak-ng1`, so the explicit entry costs 0 bytes) so `NAudio` also works in production | src/SharpAudio.Core/Services/AudioDecoders/{EggEncoderDecoder,NaudioDecoder}.cs, Dockerfile, src/SharpAudio.Core/SharpAudio.Core.csproj, tests/SharpAudio.Api.Benchmarks/Program.cs, docs/wiki/asr-engines.md |
@@ -232,3 +309,4 @@
 | 37 | 2026-10-25 | CI size ceiling lowered to the measured post-change numbers: `FFMPEG_LIMIT_MB` 1200 -> 650, `NON_FFMPEG_LIMIT_MB` stays 500, job timeout 25 -> 35 min for the source build; `publish-images.sh` reports the same numbers | .github/workflows/image-size-check.yml, publish-images.sh, docs/wiki/docker-packaging.md |
 | 38 | 2026-10-25 | ffmpeg-free decoder unit tests (23, full suite 268/268): sniffer dispatch table, mono/16-bit output contract, fast-path `Assert.Same`, fallback skipped when ffmpeg is missing, unsupported/corrupt errors, flag selection. Real integration bug found and fixed: `-f m4a` is not a known output format (muxer is `ipod`) and `ipod`/`mp4` cannot write to `pipe:1` (must rewrite `moov` at the end), so the test encoder maps `m4a -> ipod` and writes to a temp file with `-y`; 6/6 now pass inside `Dockerfile.tests` | tests/SharpAudio.Api.Tests/AudioDecoderTests.cs, tests/SharpAudio.Api.IntegrationTests/AudioFormatConverterTests.cs, tests/SharpAudio.Api.IntegrationTests/Support/FfmpegTestEncoder.cs, docs/wiki/testing.md |
 | 39 | 2026-10-25 | Documentation pass: wiki sections for the decoder registry, the minimal ffmpeg stage and measured sizes, the ffmpeg-free unit tests and the muxer/pipe fix; `docs/API.md` request field, `docs/CONFIGURATION.md` decoder env vars, `docs/TROUBLESHOOTING.md` gotchas, Swagger text; headers regenerated and `wiki-check.sh` run | docs/wiki/{asr-engines,docker-packaging,testing}.md, docs/API.md, docs/CONFIGURATION.md, docs/TROUBLESHOOTING.md, src/SharpAudio.Api/Program.cs, docs/plans/FEATURES_PLAN.md, docs/plans/FEATURES_MEMORY.md |
+| RR | 2026-10-26 | Re-review pass over the 17 drift items: doc corrections across the wiki plus `API`/`CONFIGURATION`/`TROUBLESHOOTING`/`LLM_WIKI`/`TEXT_SANITIZATION` (sniffer whole-magic-block rule, error contract, AMR as ffmpeg-only, `AUDIO_DECODER_FALLBACK` default Managed, `VadOptions` table, measured image sizes, moved paths), code fixes (worker liveness on a released handle + deterministic test, unused `using` in `NaudioDecoder`, benchmark `Options` pin, `Program.cs` indentation), `.dockerignore` fixture negation, Dockerfile size comment. Then the AAC gate: `CanDecode` reads `sampling_frequency_index` from the `esds` descriptor and declines out-of-table rates so the registry can fall back, plus three unit tests (gate, registry fallback, decode-time `NotSupportedException`) built on a spec-correct in-memory MP4. Closed the only integration failure: **Passed 29 / Failed 0 / Skipped 18**, unit **274/274**, wiki check 229 files, build clean. Scratch `tmp_probe/` deleted. Nothing committed, so wiki rule 3 still compares `updated:` against the last commit date. | src/SharpAudio.Core/Services/AudioDecoders/{EggEncoderDecoder,NaudioDecoder}.cs, src/SharpAudio.Core/Options/AudioDecoderOptions.cs, src/SharpAudio.Core/Services/WorkerProcessManager.cs, tests/SharpAudio.Api.Tests/{AudioDecoderTests,WorkerProcessManagerTests}.cs, .dockerignore, Dockerfile, docs/{API,CONFIGURATION,TROUBLESHOOTING,LLM_WIKI,TEXT_SANITIZATION}.md, docs/wiki/{asr-engines,backend-architecture,frontend,pnc,testing}.md, docs/plans/{FEATURES_PLAN,FEATURES_MEMORY}.md |

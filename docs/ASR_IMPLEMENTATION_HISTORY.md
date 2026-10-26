@@ -5,6 +5,9 @@
 > can stay short (a synthesized 2-4 sentence summary + link per phase, from which you arrived
 > here). Read a phase's detail here only if you need the low-level "why"/exact file list/root-cause
 > narrative behind it — the summary in the main plan doc is enough for most orientation purposes.
+>
+> File paths in the phase records are as-of that phase; service, model, contract and proto files have
+> since moved to `src/SharpAudio.Core/`.
 
 ## Phase -1 — LLM_WIKI bootstrap
 **Status**: ✅ Accepted

@@ -67,9 +67,11 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/AsrCircularTests.cs
   pnc-tokenizer-golden-test:
     - tests/SharpAudio.Api.IntegrationTests/PncTokenizerGoldenTests.cs
+  pnc-engine-golden-test:
+    - tests/SharpAudio.Api.IntegrationTests/PncEngineGoldenTests.cs
   running-tests:
     - tests/run-tests.sh
-updated: 2026-11-06
+updated: 2026-10-26
 ---
 
 # SharpAudio Wiki — Testing
@@ -110,10 +112,15 @@ updated: 2026-11-06
   models are prepared at the same time, and cancellation ends the pass without throwing.
 - `AudioDecoderTests` covers the decode path without ffmpeg, which is what makes the phase-7 gate
   reproducible on a machine that has no ffmpeg on PATH: the sniffer dispatch table (magic bytes win
-  over the extension, short headers fall back to the extension), the mono/16-bit output contract for
-  each managed library, the fast path returning the caller's buffer unchanged (`Assert.Same`), the
-  fallback being skipped when ffmpeg is unavailable, unsupported-format and corrupt-input errors, and
-  flag selection (`Library`/`FallbackMode`, including that `Ffmpeg` mode puts ffmpeg first).
+  over the extension, and a magic block must be read whole before it can match), the mono/16-bit
+  output contract for the managed decoder that needs no native library, the fast path returning the
+  caller's buffer unchanged (`Assert.Same`), the registry preference order for each fallback mode
+  (managed-first, ffmpeg-first, disabled), the documented default (`Managed` + `EggEncoder`),
+  unsupported-format and corrupt-input errors, the AAC sample-rate gate (an out-of-table rate is
+  declined so the registry can fall back, and a file whose descriptor cannot be read is not refused),
+  and the converter's error mapping. `Library` selection
+  itself lives in `Program.cs` and is not unit-tested, and the NAudio output contract needs libsndfile,
+  so it is covered only by the gated integration tests.
 - `WikiHeaderCoverageTests` enforces the wiki-header convention described in
   [docs/LLM_WIKI.md](../LLM_WIKI.md): every mapped source file is owned by exactly one wiki file,
   every `sections:` entry points at a real heading, and each file's `// wiki:` header agrees with
@@ -132,7 +139,8 @@ updated: 2026-11-06
   (one channel and one client per worker, rebuilt only on a respawn to a new port, and the retry that
   covers exactly `Unavailable`), `WorkerHealthProbeTests` (a probe that fails or hangs returns null
   rather than throwing, and the timeout must actually cancel the RPC), and `WorkerProcessManagerTests`
-  (the `READY:{port}` handshake, worker reuse per model key, respawn after death, and port release).
+  (the `READY:{port}` handshake, worker reuse per model key, respawn after death, liveness after the
+  process handle is released, and port release).
   The process tests run a stand-in shell executable that performs the handshake without loading a
   model, so they skip when the environment has no `/bin/sh`.
 - `ByteRingBufferTests` also checks the shape that keeps per-chunk work constant: a steady-state chunk
@@ -149,7 +157,8 @@ updated: 2026-11-06
   a generated sine WAV into each format; two things it learned the hard way: the M4A muxer is named
   `ipod` rather than `m4a`, and `ipod`/`mp4` cannot write to `pipe:1` ("muxer does not support non
   seekable output") because they must rewrite the `moov` atom at the end, so the encoder writes to a
-  temp file with `-y` and reads it back.
+  temp file with `-y` and reads it back. The m4a case is the one that exercises the fallback: its
+  fixture is 16 kHz, so the managed decoder declines it and ffmpeg answers.
 
 ## Benchmarks
 
@@ -218,6 +227,21 @@ full design notes, including the real concurrency bug this suite found and fixed
 reference (`tools/pnc/spike_tokenizer.py`). Gated by `Support/PncModelTestGate.cs`
 (`PNC_TOKENIZER_MODEL` env var, skipped when unset) so the model file is not
 committed. See [docs/wiki/pnc.md](pnc.md).
+
+## PnC engine golden test
+
+`tests/SharpAudio.Api.IntegrationTests/PncEngineGoldenTests.cs` runs the whole PnC path —
+catalog entry, `PncEnginePool`, tokenizer, `OnnxPncPredictor`, `PncCollector` — and compares
+the output with the reference pipeline on the same text. The unit tests feed the collector fake
+predictions, so this is the only test that exercises the ONNX predictor against real weights; it
+found that the 2-D label tensors were being read with a single index and that padding the batch to
+`MaxLength` changes the predictions for the real tokens.
+
+Gated by `Support/PncModelTestGate.cs` through `PNC_MODEL_DIR`, the directory holding the
+downloaded bundle (`config.yaml`, `.model`, `.onnx`), skipped when unset. `docker-compose.test.yml`
+mounts `./model-cache` but not `./out_refs`, so point the env var at a path visible in the
+container. Golden text is ASR-shaped: the engine cleans its input before tokenizing, so the
+expectation is the reference run on the cleaned text.
 
 ## ModelCache concurrent-download race
 `ModelCache.EnsureModelAsync` serializes per-model downloads via a

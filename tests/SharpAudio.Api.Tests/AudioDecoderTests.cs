@@ -1,4 +1,5 @@
 // wiki: testing#unit-tests
+using System.Buffers.Binary;
 using System.Text;
 using SharpAudio.Core.Options;
 using SharpAudio.Core.Services;
@@ -75,7 +76,6 @@ public sealed class AudioDecoderTests
     }
 
     [Fact]
-
     public async Task EggEncoder_decodes_a_stereo_wav_upload_to_mono_pcm16()
     {
         // Two frames of stereo: each frame averages to 15000, so the mono downmix must report that.
@@ -107,11 +107,19 @@ public sealed class AudioDecoderTests
     }
 
     [Fact]
+    public void Options_default_fallback_is_the_managed_decoder()
+    {
+        // The wiki and CONFIGURATION.md document Managed as the default, so the code default must agree.
+        Assert.Equal(AudioDecoderFallbackMode.Managed, new AudioDecoderOptions().FallbackMode);
+        Assert.Equal(AudioDecoderLibrary.EggEncoder, new AudioDecoderOptions().Library);
+    }
+
+    [Fact]
     public void Registry_uses_ffmpeg_first_when_the_fallback_mode_is_ffmpeg()
     {
         var managed = new StubDecoder("managed", ["flac"]);
         var ffmpeg = new StubDecoder("ffmpeg", []);
-        var registry = new AudioDecoderRegistry([managed], ffmpeg, new AudioDecoderOptions());
+        var registry = new AudioDecoderRegistry([managed], ffmpeg, new AudioDecoderOptions { FallbackMode = AudioDecoderFallbackMode.Ffmpeg });
 
         Assert.Equal("ffmpeg", registry.Pick(Encoding.UTF8.GetBytes("fLaCxxxxxxxx"), null)?.Name);
     }
@@ -135,6 +143,82 @@ public sealed class AudioDecoderTests
         var ex = await Assert.ThrowsAsync<NotSupportedException>(() => converter.ToPcm16WavAsync(Encoding.UTF8.GetBytes("ID3xxxxxxxxx"), CancellationToken.None, "song.mp3"));
         Assert.Contains("flac", ex.Message);
     }
+
+    [Fact]
+    public async Task Corrupt_input_is_reported_as_invalid_data_not_an_unsupported_format()
+    {
+        // A recognised WAV header whose data chunk claims more samples than the upload contains: the
+        // format is supported, so the failure must be the corrupt-input error, not the unsupported one.
+        var wav = WavAudioUtils.WrapPcmAsWav(new byte[160 * 2], sampleRate: 16000);
+        var corrupt = wav[..20];
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(
+            () => new EggEncoderDecoder().DecodeAsync(corrupt, CancellationToken.None));
+        Assert.Contains("corrupt", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void EggEncoder_declines_an_m4a_upload_whose_sample_rate_has_no_band_table()
+    {
+        var decoder = new EggEncoderDecoder();
+
+        // The gate lives in CanDecode because that is the only hook the registry has: a decode-time
+        // throw would surface as a 400 instead of handing the upload to ffmpeg.
+        Assert.False(decoder.CanDecode(BuildM4a(8), "x.m4a")); // 16 kHz
+        Assert.True(decoder.CanDecode(BuildM4a(4), "x.m4a"));  // 44.1 kHz
+        Assert.True(decoder.CanDecode(BuildM4a(3), "x.m4a"));  // 48 kHz
+
+        // A file with no readable descriptor is not refused: the codec's own parse decides.
+        Assert.True(decoder.CanDecode(BuildM4a(8)[..12], "x.m4a"));
+    }
+
+    [Fact]
+    public void Registry_hands_an_out_of_table_m4a_upload_to_the_fallback()
+    {
+        var ffmpeg = new StubDecoder("ffmpeg", []);
+        var registry = new AudioDecoderRegistry([new EggEncoderDecoder()], ffmpeg, new AudioDecoderOptions { FallbackMode = AudioDecoderFallbackMode.Managed });
+
+        Assert.Equal("ffmpeg", registry.Pick(BuildM4a(8), null)?.Name);
+        Assert.Equal("eggencoder", registry.Pick(BuildM4a(4), null)?.Name);
+    }
+
+    [Fact]
+    public async Task Decode_reports_an_out_of_table_m4a_rate_as_an_unsupported_format()
+    {
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(
+            () => new EggEncoderDecoder().DecodeAsync(BuildM4a(8), CancellationToken.None));
+        Assert.Contains("16000", ex.Message);
+    }
+
+    /// <summary>Minimal spec-correct M4A: ftyp plus the esds descriptor the rate gate reads. Built in
+    /// memory so the test needs no ffmpeg, and the fixed headers match what the walk expects.</summary>
+    private static byte[] BuildM4a(int samplingFrequencyIndex)
+    {
+        // AudioSpecificConfig: object type 2, the 4-bit sampling_frequency_index, then mono.
+        var asc = new byte[] { (byte)((2 << 3) | (samplingFrequencyIndex >> 1)), (byte)(((samplingFrequencyIndex & 1) << 7) | (1 << 3)) };
+        var config = Descriptor(0x04, [.. new byte[13], .. Descriptor(0x05, asc)]);
+        var esds = Descriptor(0x03, [0x00, 0x01, 0x00, .. config]); // ES_ID, flags = 0 so no optional fields
+        var entry = Box("mp4a", [.. new byte[28], .. Box("esds", [0, 0, 0, 0, .. esds])]);
+        var stsd = Box("stsd", [0, 0, 0, 0, 0, 0, 0, 1, .. entry]); // full box plus entry count
+        var stbl = Box("stbl", stsd);
+        var minf = Box("minf", stbl); // plain container: no version or flags
+        var mdia = Box("mdia", minf);
+        var trak = Box("trak", mdia);
+        var moov = Box("moov", trak);
+
+        return [.. Box("ftyp", [.. Encoding.UTF8.GetBytes("M4A "), .. new byte[4]]), .. moov];
+    }
+
+    private static byte[] Box(string fourcc, byte[] content)
+    {
+        var box = new byte[8 + content.Length];
+        BinaryPrimitives.WriteUInt32BigEndian(box.AsSpan(0, 4), (uint)box.Length);
+        Encoding.UTF8.GetBytes(fourcc).CopyTo(box.AsSpan(4, 4));
+        content.CopyTo(box.AsSpan(8));
+        return box;
+    }
+
+    private static byte[] Descriptor(byte tag, byte[] body) => [tag, 0x80, 0x80, 0x80, (byte)body.Length, .. body];
 
     [Fact]
     public async Task Converter_returns_an_already_normalised_upload_unchanged()

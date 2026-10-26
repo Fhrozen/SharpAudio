@@ -1,4 +1,5 @@
 // wiki: testing#unit-tests
+using System.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using SharpAudio.Core.Options;
 using SharpAudio.Core.Services;
@@ -114,6 +115,23 @@ public sealed class WorkerProcessManagerTests : IDisposable
 
         Assert.NotSame(first, respawned);
         Assert.True(respawned.IsAlive);
+    }
+
+    [SkippableFact]
+    public async Task A_worker_being_cleaned_up_reads_as_dead_instead_of_throwing()
+    {
+        Skip.IfNot(ShellAvailable, SkipReason);
+
+        var process = Process.Start(new ProcessStartInfo("/bin/sh", "-c 'sleep 5'")!);
+        var worker = new WorkerProcess("whisper:large", process, 51020);
+
+        process.Kill(entireProcessTree: true);
+        await process.WaitForExitAsync();
+        process.Dispose();
+
+        // A released handle cannot answer HasExited, so the guard is what keeps this read safe.
+        worker.MarkReleased();
+        Assert.False(worker.IsAlive);
     }
 
     [SkippableFact]

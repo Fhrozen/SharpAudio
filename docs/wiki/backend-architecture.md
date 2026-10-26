@@ -68,7 +68,7 @@ sections:
     - src/SharpAudio.Core/Services/TextSanitizer.cs
   build-tooling-note:
     - src/SharpAudio.Api/SharpAudio.Api.csproj
-updated: 2026-11-06
+updated: 2026-10-26
 ---
 
 # SharpAudio Wiki — Backend Architecture (TTS baseline)
@@ -122,6 +122,9 @@ Controlled by `WorkerOptions.Enabled` (config section `WorkerOptions`, default `
 - Worker self-terminates after `IdleTimeoutSeconds` (default 60) of inactivity (see
   `Core/Services/IdleMonitor.cs`, which every worker project reaches through the shared
   `SharpAudio.Core` library rather than a ProjectReference to the API).
+- Liveness lives on the wrapper, not `Process.HasExited` alone: once a handle is released during
+  cleanup the wrapper reports dead, so a worker being torn down by one caller never looks alive to
+  another.
 - Communication is gRPC over HTTP/2 with per-task message-size limits from `WorkerTaskOptions`
   (TTS: `MaxReceiveMessageSize` 100MB / `MaxSendMessageSize` 10MB for large audio payloads; the
   limits are directional per task — see [music.md](music.md) and [diarization.md](diarization.md)).
@@ -292,7 +295,7 @@ without a host.
 | `WorkerOptions__PortRangeStart` | first gRPC port to try | 50051 |
 | `WorkerOptions__IdleTimeoutSeconds` | worker self-termination timeout | 60 |
 | `ASPNETCORE_ENVIRONMENT` | environment name | Production |
-| `SERVER_MODE` | `tts`\|`asr`\|`both` — which task type(s) this instance serves | `tts` |
+| `SERVER_MODE` | `tts`\|`asr`\|`music`\|`diar`\|`both`\|`all` — which task type(s) this instance serves | `tts` |
 
 See [docs/wiki/asr-engines.md](asr-engines.md) for the ASR-specific env vars
 (`AsrWorkerOptions__*`).

@@ -224,6 +224,7 @@ public sealed partial class WorkerProcessManager : IHostedService, IDisposable
             }
             finally
             {
+                worker.MarkReleased();
                 worker.Process.Dispose();
                 await ReleasePortAsync(worker.Port);
             }
@@ -289,6 +290,7 @@ public sealed partial class WorkerProcessManager : IHostedService, IDisposable
         {
             try
             {
+                worker.MarkReleased();
                 if (!worker.Process.HasExited)
                 {
                     worker.Process.Kill(entireProcessTree: true);
@@ -321,7 +323,27 @@ public sealed class WorkerProcess
     public DateTime LastHealthProbeAt { get; set; }
     public bool LastProbeHealthy { get; set; } = true;
 
-    public bool IsAlive => !Process.HasExited;
+    // A released handle cannot answer HasExited, so liveness is recorded here: a worker that is
+    // being cleaned up by one caller must read as dead to another, not throw.
+    private bool _released;
+
+    public bool IsAlive
+    {
+        get
+        {
+            if (_released) return false;
+            try
+            {
+                return !Process.HasExited;
+            }
+            catch (InvalidOperationException)
+            {
+                return false; // handle released concurrently during cleanup
+            }
+        }
+    }
+
+    public void MarkReleased() => _released = true;
 
     public WorkerProcess(string modelKey, Process process, int port)
     {

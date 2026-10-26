@@ -37,7 +37,7 @@
 | 7 | PnC | `ITokenizer` + unigram SentencePiece tokenizer | Accepted |
 | 8 | PnC | `PncEngine` (four heads, overlap windows, label apply) | Accepted |
 | 9 | PnC | Worker/proto/endpoint wiring (`punctuate`) | Accepted |
-| 10 | PnC | Frontend + docs + integration test | Not started |
+| 10 | PnC | Frontend + docs + integration test | Done (awaiting acceptance) |
 | 11 | Diar | Sortformer ONNX export spike + parity | Not started |
 | 12 | Diar | 128-mel feature extractor reuse | Not started |
 | 13 | Diar | `SortformerEngine` | Not started |
@@ -61,12 +61,12 @@
 | 31 | Multilingual PnC | oliverguhr ONNX export spike + parity | Not started |
 | 32 | Multilingual PnC | Language -> model selection + frontend + test | Not started |
 | 33 | Audio decode | Phase 0 gate: managed decoder vs ffmpeg (speed + sample parity) | Done (awaiting acceptance) |
-| 34 | Audio decode | `IAudioDecoder` + magic-byte registry + options + `FfmpegDecoder` | Not started |
-| 35 | Audio decode | Managed decoders (EggEncoder default, NAudio flag) | Not started |
-| 36 | Audio decode | Minimal LGPL static ffmpeg Docker stage | Not started |
-| 37 | Audio decode | Lower the CI ffmpeg image-size threshold | Not started |
-| 38 | Audio decode | ffmpeg-free unit tests + extended gated theory | Not started |
-| 39 | Audio decode | Docs, config, wiki headers | Not started |
+| 34 | Audio decode | `IAudioDecoder` + magic-byte registry + options + `FfmpegDecoder` | Done (awaiting acceptance) |
+| 35 | Audio decode | Managed decoders (EggEncoder default, NAudio flag) | Done (awaiting acceptance) |
+| 36 | Audio decode | Minimal LGPL static ffmpeg Docker stage | Done (awaiting acceptance) |
+| 37 | Audio decode | Lower the CI ffmpeg image-size threshold | Done (awaiting acceptance) |
+| 38 | Audio decode | ffmpeg-free unit tests + extended gated theory | Done (awaiting acceptance, coverage gap: corrupt-input and flag-selection tests missing) |
+| 39 | Audio decode | Docs, config, wiki headers | Done (awaiting acceptance) |
 | 40 | Word sync | Gate: does Whisper.net expose per-token timings? | Not started |
 | 41 | Word sync | `TranscriptionWord` model + engine word timings | Not started |
 | 42 | Word sync | Proto/API `words` + worker mapping + `docs/API.md` | Not started |
@@ -223,9 +223,10 @@ wall-clock timestamps, not audio-relative ones, so there is nothing to sync agai
   string Text, int SegmentId)`; word timings attached to the existing `TranscriptionSegment` (which
   keeps its own `Start`/`End`). Only the Whisper engine fills them; Nemotron segments stay word-less
   until token alignment is added as a follow-up, so the frontend must handle `words == null`.
-- **42**: `transcription.proto` - `TranscriptionWordProto` and a repeated `words` field on
-  `TranscriptionSegmentProto` (next free tag), plus `TranscriptionResult`/`AudioTranscriptionRequest`
-  (`IncludeWords` alongside `IncludeSegments`) and the worker mapping in
+- **42**: `src/SharpAudio.Core/Protos/transcription.proto` - `TranscriptionWordProto` and a repeated
+  `words` field on `TranscriptionSegmentProto` (next free tag), plus the C# `TranscriptionWord` model,
+  `TranscriptionResult.Segments`-style `Words` on `TranscriptionResult`, `IncludeWords` on
+  `AudioTranscriptionRequest` alongside `IncludeSegments`, and the worker mapping in
   `WorkerTranscriptionService`. `docs/API.md` is already stale about segments (it claims worker mode
   returns empty segments; it does map them) - fix that in the same pass.
 - **43**: frontend. `types.ts` gains `TranscriptionWord`; `WaveformPlayer.vue` already emits
@@ -237,10 +238,15 @@ wall-clock timestamps, not audio-relative ones, so there is nothing to sync agai
 
 ## Reference files
 
-- VAD: `src/SharpAudio.Api/Services/SileroVadEngine.cs`, `SileroVadGate.cs`, `SegmentBoundaryPolicy.cs`, `SegmentMerger.cs`
+All service, model, contract and proto files live in `src/SharpAudio.Core/` (the API project is
+`Program.cs` + `appsettings.json` + `wwwroot` only; workers are separate projects).
+
+- VAD: `src/SharpAudio.Core/Services/SileroVadEngine.cs`, `SileroVadGate.cs`, `SegmentBoundaryPolicy.cs`, `SegmentMerger.cs`, `VadPipeline.cs`, `EnginePool.cs`
 - ASR engines/routing: `NemotronAsrEngine.cs`, `WhisperAsrEngine.cs`, `AsrTranscriberRouter.cs`, `src/SharpAudio.Worker.Asr/Services/WorkerTranscriptionService.cs`
 - Contracts: `Models/TranscriptionResult.cs`, `Contracts/AudioTranscriptionRequest.cs`, `Protos/transcription.proto`
-- Multi-session ONNX pattern: `SupertonicTtsEngine.cs`; routing: `TtsSynthesizerRouter.cs`; workers: `WorkerProcessManager.cs`
+- Decoders: `src/SharpAudio.Core/Services/AudioDecoders/`, `AudioFormatConverter.cs`, `Options/AudioDecoderOptions.cs`
+- PnC: `src/SharpAudio.Core/Services/Pnc/`, `Models/PncModelDefinition.cs`
+- Multi-session ONNX pattern: `SupertonicTtsEngine.cs`; routing: `TtsSynthesizerRouter.cs`; workers: `WorkerProcessManager.cs` (Core/Worker), `WorkerServiceBase.cs`
 - NeMo.cpp refs: `out_refs/NeMo-Speech.cpp/src/asr/{vad,pnc,diar}/`, `conversion/{vad,pnc,diarization}.py`
 - Stable Audio: `out_refs/stable-audio-3-small-music-onnx/` (README, `config.json`, `onnx/`, `tokenizer/`)
 - Word sync / frontend: `frontend/src/components/WaveformPlayer.vue` (player clock + karaoke seam),

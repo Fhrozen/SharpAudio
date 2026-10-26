@@ -134,7 +134,7 @@ builder.Services.Configure<VadOptions>(builder.Configuration.GetSection(VadOptio
 var decoderOptions = ResolveDecoderOptions(builder.Configuration);
 builder.Services.AddSingleton(decoderOptions);
 builder.Services.AddSingleton<IAudioDecoder>(decoderOptions.Library == AudioDecoderLibrary.NAudio
-    ? new NaudioDecoder(decoderOptions)
+    ? new NaudioDecoder()
     : new EggEncoderDecoder());
 
 builder.Services.AddHttpClient();
@@ -200,7 +200,7 @@ if (mode.Asr)
 
     builder.Services.AddSingleton<IAsrModelCatalog, AsrModelCatalog>();
     builder.Services.AddSingleton<IPncModelCatalog, PncModelCatalog>();
-        builder.Services.AddSingleton<IPncEnginePool, PncEnginePool>();
+    builder.Services.AddSingleton<IPncEnginePool, PncEnginePool>();
     var asrWorkerOptions = builder.Configuration.GetSection(AsrWorkerOptions.SectionName).Get<AsrWorkerOptions>() ?? new AsrWorkerOptions();
 
     if (asrWorkerOptions.Enabled)

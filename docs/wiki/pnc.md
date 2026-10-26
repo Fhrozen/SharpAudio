@@ -25,14 +25,14 @@ sections:
     - src/SharpAudio.Core/Services/Pnc/PncEnginePool.cs
     - src/SharpAudio.Core/Services/Pnc/PncTextApplier.cs
     - src/SharpAudio.Core/Services/Pnc/PunctuatingTranscriber.cs
-updated: 2026-10-25
+updated: 2026-10-26
 ---
 
 # PnC — punctuation, capitalization and sentence boundaries
 
 Post-processing applied to ASR text when `punctuate` is set. Nothing is hardcoded:
-the model, tokenizer, labels and windowing params all come from the model entry in
-`src/SharpAudio.Core/config.json`.
+the model, tokenizer, labels and windowing params all come from the `pncModels` entry in
+`src/SharpAudio.Api/config.json`.
 
 ## Model
 
@@ -199,3 +199,8 @@ because that vocab has no byte pieces). `tests/SharpAudio.Api.IntegrationTests/P
 holds golden cases generated from the Python reference and is gated by
 `Support/PncModelTestGate.cs` (`PNC_TOKENIZER_MODEL` env var, skipped when unset), so
 the model file is never committed.
+
+`PncEngineGoldenTests.cs` runs the whole engine against the real ONNX bundle through
+`PncEnginePool` (`PNC_MODEL_DIR` env var), which is the only test that exercises
+`OnnxPncPredictor` with real weights — the unit tests feed it fake predictions. See
+[testing.md](testing.md#pnc-engine-golden-test).

@@ -1,5 +1,7 @@
 # Text Sanitization and Thread Safety for TTS Processing
 
+> The files below now live in `src/SharpAudio.Core/Services/`.
+
 ## Problem
 When users paste markdown text or content with special characters (bullets, parentheses, unicode symbols) into the TTS interface, or when processing Japanese/Chinese multi-byte UTF-8 text, the espeak-ng phonemization library can crash with `free(): invalid pointer` error, causing the entire service to terminate.
 
@@ -27,7 +29,7 @@ The espeak-ng C library (libespeak-ng.so.1) is also sensitive to certain special
 ## Solution
 Implemented **three-layer protection**:
 
-### Layer 1: Thread-Safe espeak Wrapper ([EspeakWrapper.cs](../src/SharpAudio.Api/Services/Phonemization/EspeakWrapper.cs))
+### Layer 1: Thread-Safe espeak Wrapper ([EspeakWrapper.cs](../src/SharpAudio.Core/Services/Phonemization/EspeakWrapper.cs))
 Added **critical thread synchronization** using `SemaphoreSlim` to serialize all espeak-ng calls:
 
 **Key Changes:**
@@ -55,7 +57,7 @@ finally
 }
 ```
 
-### Layer 2: API-Level Text Sanitization ([TextSanitizer.cs](../src/SharpAudio.Api/Services/TextSanitizer.cs))
+### Layer 2: API-Level Text Sanitization ([TextSanitizer.cs](../src/SharpAudio.Core/Services/TextSanitizer.cs))
 Applied in `Program.cs` before TTS synthesis:
 
 **Cleaning Operations:**
@@ -81,7 +83,7 @@ Applied in `Program.cs` before TTS synthesis:
 8. Normalize excessive whitespace (multiple spaces → single space)
 9. Limit consecutive newlines (max 2 for one blank line)
 
-### Layer 3: Espeak-Level Error Handling ([EspeakWrapper.cs](../src/SharpAudio.Api/Services/Phonemization/EspeakWrapper.cs))
+### Layer 3: Espeak-Level Error Handling ([EspeakWrapper.cs](../src/SharpAudio.Core/Services/Phonemization/EspeakWrapper.cs))
 Applied immediately before calling espeak_TextToPhonemes:
 
 **Safety Measures:**

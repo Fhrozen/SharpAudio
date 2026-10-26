@@ -74,9 +74,11 @@ public sealed class FfmpegDecoder : IAudioDecoder
         var stderr = await stderrTask;
         await process.WaitForExitAsync(cancellationToken);
 
+        // A failed start is an environment problem; a failed run means the upload itself could not be
+        // decoded, which the API reports as a bad request rather than a server error.
         if (process.ExitCode != 0 || output.Length == 0)
         {
-            throw new InvalidOperationException(
+            throw new InvalidDataException(
                 $"Audio format conversion failed (ffmpeg exit code {process.ExitCode}): {stderr}");
         }
 

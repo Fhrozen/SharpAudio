@@ -66,7 +66,7 @@ sections:
   vad-and-timestamp-segments:
     - src/SharpAudio.Core/Services/SegmentMerger.cs
     - src/SharpAudio.Core/Models/TranscriptionSegment.cs
-updated: 2026-11-06
+updated: 2026-10-26
 ---
 
 # SharpAudio Wiki — ASR Engines (Whisper + Nemotron)
@@ -205,21 +205,25 @@ tensor contract was recovered via a throwaway C# spike (`InferenceSession.InputM
 
 ## Universal audio input format support
 `/v1/audio/transcriptions` doesn't assume WAV input: `Program.cs` calls
-`Services/AudioFormatConverter.cs`'s `ToPcm16WavAsync(byte[], CancellationToken)` unconditionally
-right after reading the uploaded file, before either engine sees the bytes. The converter is an
-instance service (a singleton) that delegates to `AudioDecoders/AudioDecoderRegistry.cs`, which is
-the only place that knows the preference order: `AudioFormatSniffer` identifies the container from
-magic bytes first (RIFF/WAVE, `ID3`/`0xFFE`, `fLaC`, `OggS`+OpusHead, `ftyp`, `FORM`, `.snd`), with
-the extension used only as a secondary signal and only when the header is too short to sniff
-(< 12 bytes), then the first decoder that claims the input runs it. ffmpeg is the fallback for
+`Services/AudioFormatConverter.cs`'s `ToPcm16WavAsync(byte[], string? fileName, CancellationToken)`
+unconditionally right after reading the uploaded file, before either engine sees the bytes. The
+converter is an instance service (a singleton) that delegates to `AudioDecoders/AudioDecoderRegistry.cs`,
+which is the only place that knows the preference order: `AudioFormatSniffer` identifies the container
+from magic bytes first (RIFF/WAVE, `ID3`/`0xFFE`, `fLaC`, `OggS`+OpusHead, `ftyp`, `FORM`, `.snd`) and
+falls back to the extension whenever the magic bytes do not match — a magic block has to be read whole
+before it can match, and formats with no magic block at all (AMR) can only be named by their
+extension. Then the first decoder that claims the input runs it. ffmpeg is the fallback for
 anything the managed decoders cannot demux (WebM/EBML, HE-AAC), and `AudioDecoderOptions.FallbackMode`
 chooses whether ffmpeg owns everything (`Ffmpeg`), only the gaps (`Managed`, the default), or nothing
 at all (`None`).
 
 Every decoder implements `IAudioDecoder` and must produce PCM16 mono WAV at the input's own sample
 rate - no resampling, mono downmix only - so both engines see exactly one shape regardless of the
-upload. `NotSupportedException` (unsupported format) and `InvalidDataException` (corrupt input) are
-the error contract, both mapped to `400 invalid_request` rather than a 500.
+upload. `InvalidDataException` (corrupt input) and `NotSupportedException` (a format this decoder
+cannot demux) are the error contract, both mapped to `400 invalid_request` rather than a 500; a
+missing ffmpeg binary is `InvalidOperationException`, which is an environment problem and stays a 500.
+`DecodeAsync` takes no file name, so an upload identified only by its extension can pass `CanDecode`
+and then fail at decode time.
 
 Uploads that are already PCM16 mono 16 kHz with header sizes matching the buffer
 (`WavAudioUtils.IsPcm16Mono16kWav`) are returned unchanged, so no decoder runs at all - process
@@ -237,7 +241,7 @@ chunk size fields itself once the true output length is known. Full narrative:
 [ASR_IMPLEMENTATION_HISTORY.md#phase-11](../ASR_IMPLEMENTATION_HISTORY.md#phase-11--universal-audio-input-format-support-ffmpeg).
 
 **Implemented (Phase 7).** ffmpeg used to be the single largest layer in the ASR image (411 MB of
-1.19 GB, most of it optional filter dependencies), so decoding now happens in-process wherever a
+1.19 GB uncompressed, most of it optional filter dependencies), so decoding now happens in-process wherever a
 managed library can match ffmpeg. Measured gate (2026-10-25, `AudioDecodeBenchmarks`, 30 s clip,
 ffmpeg = baseline): EggEncoder is faster on WAV (0.13x), OGG (0.54x) and Opus (0.92x), slower on
 MP3 (1.21x); NAudio+libsndfile is faster on all five formats. Sample parity against ffmpeg is within
@@ -250,7 +254,16 @@ production too; libsndfile still cannot open
 AAC/M4A, so it is a per-format trade-off rather than a strict upgrade.
 EggEncoder's Opus path applies the pre-skip inside its own decoder, leaving 595 extra frames against
 ffmpeg's count - inherent Concentus padding, tolerated by the parity check (960 frames = one frame);
-the libsndfile path is exact. ffmpeg remains for formats neither library can demux.
+the libsndfile path is exact. ffmpeg remains for formats neither library can demux. AMR is in
+`AudioFormatSniffer.KnownFormats` so it can be named, but no managed decoder claims it, and the
+shipped LGPL build has no AMR decoder (`--disable-gpl`) - AMR is ffmpeg-only and is not decodable in
+the production image.
+
+EggEncoder's AAC path only carries the 44.1/48 kHz scalefactor-band tables and applies them at every
+rate, so a 16 kHz M4A decodes wrong. `CanDecode` reads the rate out of the `esds` descriptor and
+declines anything else, which hands the upload to ffmpeg; the gate has to live in `CanDecode` because
+that is the only hook the registry has - a decode-time throw would surface as a 400 instead of a
+fallback. A file whose descriptor cannot be read is not refused, so the codec's own parse still decides.
 
 The production image carries a minimal LGPL-only static ffmpeg built in the `ffmpeg-build` Docker
 stage (3.59 MB, `--disable-everything` plus the demuxers/decoders listed there) instead of Ubuntu's
@@ -339,8 +352,9 @@ only works with VAD on, since it needs the gate's decision. `IStreamingTranscrip
 and `ProcessChunkAsync` are unchanged; `StreamingUpdate` gained the optional `IsEndpointFinal` field.
 
 ## Worker process, DI wiring and SERVER_MODE
-- **`SERVER_MODE`** env var (`tts` (default) | `asr` | `both`) parsed at the top of `Program.cs`
-  into `ttsEnabled`/`asrEnabled` booleans. The pre-existing TTS registration block is wrapped in
+- **`SERVER_MODE`** env var (`tts` (default) | `asr` | `music` | `diar` | `both` | `all`) parsed at
+  the top of `Program.cs` into `ttsEnabled`/`asrEnabled` booleans. The pre-existing TTS registration
+  block is wrapped in
   `if (ttsEnabled)` **with no internal changes** (byte-identical when `SERVER_MODE` unset). A
   parallel `if (asrEnabled)` block mirrors it for ASR.
 - **Two independent worker types** run simultaneously: TTS's `WorkerProcessManager` stays a plain
@@ -430,6 +444,15 @@ line, high-contrast/`#e5e5e5`) and `liveText` (the in-progress `partial` segment
 and still-being-transcribed text, with no backend timestamp support needed). Endpoint-driven commits
 are marked with a `⌁` glyph after the line. Wired into `App.vue`'s
 ASR panel behind `v-if="selectedAsrModel?.supportsStreaming"`.
+
+## Punctuation post-processing (PnC)
+ASR text comes back unpunctuated and lowercased, so an optional post-processing step adds sentence
+boundaries, capitalisation and acronym periods. `PunctuatingTranscriber` wraps the router and applies
+`IPncEngine` to the result when the request asks for it (`punctuate` form field, plus an optional
+`pnc_model`); streaming sessions are left unpunctuated because their updates are incremental, and in
+worker mode the same step runs inside the worker. The engine itself — tokenizer, window planner, ONNX
+predictor, collector — is owned by [pnc.md](pnc.md); the golden test that runs it against real weights
+is in [testing.md](testing.md#pnc-engine-golden-test).
 
 ## VAD and timestamp segments
 `Models/TranscriptionSegment.cs` (`Id`, `Start`, `End`, `Text`) + `TranscriptionResult.Segments`.

@@ -178,7 +178,42 @@ AUDIO_DECODER_LIBRARY=NAudio dotnet run
 ```
 
 Decode-only: SharpAudio never re-encodes audio to another container format, so there is no encoder
-configuration. Formats neither library can demux (WEBM/EBML, HE-AAC) are ffmpeg-only.
+configuration. Formats neither library can demux (WEBM/EBML, HE-AAC) are ffmpeg-only. AMR is named by
+the sniffer but no managed decoder claims it, and the shipped LGPL build has no AMR decoder
+(`--disable-gpl`), so AMR is ffmpeg-only and not decodable in the production image.
+
+EggEncoder's AAC path has scalefactor-band tables for 44.1 and 48 kHz only, so an M4A at any other
+rate is declined and handed to ffmpeg. With `AUDIO_DECODER_FALLBACK=None` such an upload has no
+decoder left and returns `400 invalid_request`.
+
+### VAD segmentation (ASR)
+
+The `VadOptions` appsettings section is the segmentation policy applied by `VadSegmenter`; per-request
+form fields override the two thresholds. Diarization passes its own thresholds rather than these.
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `Onset` | `0.5` | Speech probability that opens a span (`vad_onset` per request) |
+| `Offset` | `0.3` | Probability that closes an open span, hysteresis (`vad_offset` per request) |
+| `PadOnsetMs` | `200` | Extend each span backwards, clamped to the start of the audio |
+| `PadOffsetMs` | `200` | Extend each span forwards, clamped to the end of the audio |
+| `MinDurationOffMs` | `500` | A gap shorter than this is merged with the neighbouring spans |
+| `MinDurationOnMs` | `0` | A span shorter than this is dropped; `0` for ASR, diarization uses 511 ms |
+| `EnableEndpointing` | `false` | Trailing-silence endpointing, opt-in so existing segment boundaries are unchanged. Honoured only when VAD is on |
+| `StopHistoryEouMs` | `800` | Trailing silence that ends an utterance |
+
+```json
+"VadOptions": {
+  "Onset": 0.5,
+  "Offset": 0.3,
+  "PadOnsetMs": 200,
+  "PadOffsetMs": 200,
+  "MinDurationOffMs": 500,
+  "MinDurationOnMs": 0,
+  "EnableEndpointing": false,
+  "StopHistoryEouMs": 800
+}
+```
 
 ---
 

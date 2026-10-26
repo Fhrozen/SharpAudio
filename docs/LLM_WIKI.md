@@ -65,11 +65,13 @@ Rules:
 
 ## What this project is
 
-SharpAudio is a .NET 10 REST API (OpenAI-compatible) for Text-to-Speech and Speech-to-Text (ASR),
-with a Vue 3 frontend and Docker packaging. Each model runs inference in an isolated, disposable OS
-worker process for memory isolation by default (spawned on demand, killed when idle), with an
-in-process mode also available. Which task type(s) (`tts`/`asr`/`both`) a given running instance
-serves is controlled by the `SERVER_MODE` env var (default `tts`, preserving pre-ASR behavior).
+SharpAudio is a .NET 10 REST API (OpenAI-compatible) for Text-to-Speech, Speech-to-Text (ASR),
+music generation and speaker diarization, with a Vue 3 frontend and Docker packaging. Each model
+runs inference in an isolated, disposable OS worker process for memory isolation by default
+(spawned on demand, killed when idle), with an in-process mode also available. Which task type(s)
+(`tts`/`asr`/`both`/`music`/`diar`/`all`) a given running instance serves is controlled by the
+`SERVER_MODE` env var (default `tts`, preserving pre-ASR behavior). Music and diarization are
+scaffolding so far: the projects, proto contracts and wiki pages exist, the implementations do not.
 
 ## How this doc is organized
 
@@ -93,14 +95,14 @@ gives the same answer directly.
 | Wiki file | Scope | Anchors |
 |---|---|---|
 | [backend-architecture.md](wiki/backend-architecture.md) | `src/SharpAudio.Api` TTS + core plumbing, `SharpAudio.Worker.Tts` | `request-flow`, `worker-mode-vs-in-process-mode`, `worker-process-lifecycle`, `grpc-contract`, `worker-entry-points`, `core-abstractions`, `model-definition-and-config`, `model-cache-and-warmup`, `engines`, `config-and-env-vars`, `endpoints`, `text-sanitization`, `adding-a-new-tts-engine`, `build-tooling-note` |
-| [asr-engines.md](wiki/asr-engines.md) | ASR domain/engines/VAD, `SharpAudio.Worker.Asr`, `transcription.proto` | `domain-model-and-abstractions`, `whisper-engine`, `nemotron-engine`, `bugfix-history-nemotron`, `universal-audio-input-format-support`, `vad-support`, `worker-process-di-wiring-and-server-mode`, `rest-streaming-endpoints`, `vad-and-timestamp-segments`, `asr-env-var-table`, `adding-a-new-asr-engine` |
+| [asr-engines.md](wiki/asr-engines.md) | ASR domain/engines/VAD, `SharpAudio.Worker.Asr`, `transcription.proto` | `domain-model-and-abstractions`, `whisper-engine`, `nemotron-engine`, `bugfix-history-nemotron`, `universal-audio-input-format-support`, `punctuation-post-processing-pnc`, `vad-support`, `worker-process-di-wiring-and-server-mode`, `rest-streaming-endpoints`, `vad-and-timestamp-segments`, `asr-env-var-table`, `adding-a-new-asr-engine` |
 | [pnc.md](wiki/pnc.md) | `Services/Pnc`, `Models/PncModelDefinition.cs` | `model`, `tokenizer`, `onnx-graph-facts`, `engine`, `wiring` |
 | [frontend.md](wiki/frontend.md) | `frontend/` | `app-vue`, `components`, `audio-worklets`, `types`, `build-dev`, `entry-point-and-presets`, `capability-discovery` |
 | [docker-packaging.md](wiki/docker-packaging.md) | `Dockerfile`, `docker/`, root scripts | `image-stages`, `known-fixes`, `build-and-dev-scripts` |
 | [worker-core.md](wiki/worker-core.md) | `src/SharpAudio.Core` | `core-project-layout`, `shared-grpc-contract`, `worker-bootstrap`, `worker-service-base`, `single-active-engine-pool`, `worker-task-descriptor`, `server-mode-values` |
 | [music.md](wiki/music.md) | `src/SharpAudio.Worker.Music`, `Protos/music.proto`, music model/contract/options/service files | `project-layout`, `grpc-contract`, `domain-model-and-abstractions`, `worker-scaffold`, `worker-process-and-di-wiring` |
 | [diarization.md](wiki/diarization.md) | `src/SharpAudio.Worker.Diar`, `Protos/diarization.proto`, diarization model/service/options files | `project-layout`, `grpc-contract`, `domain-model-and-abstractions`, `worker-scaffold`, `worker-process-and-di-wiring` |
-| [testing.md](wiki/testing.md) | `tests/` | `unit-tests`, `integration-tests`, `running-tests`, `circular-tts-asr-model-tests`, `pnc-tokenizer-golden-test`, `modelcache-concurrent-download-race`, `benchmarks` |
+| [testing.md](wiki/testing.md) | `tests/` | `unit-tests`, `integration-tests`, `running-tests`, `circular-tts-asr-model-tests`, `pnc-tokenizer-golden-test`, `pnc-engine-golden-test`, `modelcache-concurrent-download-race`, `benchmarks` |
 
 For the ASR feature's phase-by-phase build log (what was done, why, and what's next), see
 [docs/ASR_IMPLEMENTATION_PLAN.md](ASR_IMPLEMENTATION_PLAN.md) (condensed summary + status tracker)
@@ -139,8 +141,9 @@ tests/SharpAudio.Api.Tests`.
   and a C++ worker would *add* native gRPC/protobuf (~15-25 MB, since the image currently has no native
   gRPC — managed `Grpc.Net.Client` only) unless IPC avoids gRPC. Net effect: break-even, or slightly worse.
   It becomes a real saving only if the whole API moves to C++ (~150 MB), which is a rewrite, not packaging.
-  The actual size levers are the `ffmpeg` apt layer (411 MB, of which ~186 MB is LLVM + mesa pulled
-  transitively for optional hwaccel filters), the 4 duplicated worker publish outputs, the multi-RID native
-  libs, and the base-image variant — see [docs/wiki/docker-packaging.md](wiki/docker-packaging.md).
+  The ffmpeg apt layer that used to be the biggest lever is already gone: it is replaced by the
+  3.59 MB static build in the `ffmpeg-build` stage. The remaining levers are the 4 duplicated worker
+  publish outputs, the multi-RID native libs, and the base-image variant — see
+  [docs/wiki/docker-packaging.md](wiki/docker-packaging.md).
   Revisit only if a C++ engine is chosen for performance reasons (e.g. the NeMo.cpp path already referenced
   in [docs/plans/FEATURES_PLAN.md](plans/FEATURES_PLAN.md)), not for size.

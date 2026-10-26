@@ -16,7 +16,7 @@ public sealed class AudioDecoderOptions
     public AudioDecoderLibrary Library { get; init; } = AudioDecoderLibrary.EggEncoder;
 
     /// <summary>What happens when the managed decoder cannot handle the input format.</summary>
-    public AudioDecoderFallbackMode FallbackMode { get; init; } = AudioDecoderFallbackMode.Ffmpeg;
+    public AudioDecoderFallbackMode FallbackMode { get; init; } = AudioDecoderFallbackMode.Managed;
 
     /// <summary>ffmpeg executable, used only when <see cref="FallbackMode"/> is ffmpeg.</summary>
     public string FfmpegPath { get; init; } = "ffmpeg";

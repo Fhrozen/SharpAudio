@@ -11,6 +11,9 @@
 > [docs/ASR_IMPLEMENTATION_HISTORY.md](ASR_IMPLEMENTATION_HISTORY.md) — each phase below links to
 > its section there. Only open/in-progress phases keep full detail in this file, since that's what
 > an implementer picking up the next phase actually needs.
+>
+> File paths are as-of each phase; service, model, contract and proto files have since moved to
+> `src/SharpAudio.Core/`.
 
 ## How to use this document
 

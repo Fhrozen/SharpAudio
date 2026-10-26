@@ -59,8 +59,9 @@ public sealed class OnnxPncPredictor : IPncPredictor, IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        // [BOS] + ids + [EOS], padded to the model sequence length with the pad id.
-        var inputIds = new long[_config.MaxLength];
+        // [BOS] + ids + [EOS] at the window length. Padding to MaxLength changes the predictions for
+        // the real tokens, so the batch must not be extended.
+        var inputIds = new long[segmentIds.Length + 2];
         inputIds[0] = _tokenizer.BosId;
         for (var i = 0; i < segmentIds.Length; i++)
         {
@@ -68,12 +69,8 @@ public sealed class OnnxPncPredictor : IPncPredictor, IDisposable
         }
 
         inputIds[1 + segmentIds.Length] = _tokenizer.EosId;
-        for (var i = 2 + segmentIds.Length; i < inputIds.Length; i++)
-        {
-            inputIds[i] = _config.PadId;
-        }
 
-        var tensor = new DenseTensor<long>(inputIds, new[] { 1, _config.MaxLength });
+        var tensor = new DenseTensor<long>(inputIds, new[] { 1, inputIds.Length });
         using var results = _session.Run([NamedOnnxValue.CreateFromTensor("input_ids", tensor)]);
 
         var pre = results[_outputPositions["pre_preds"]].AsTensor<long>();
@@ -86,7 +83,9 @@ public sealed class OnnxPncPredictor : IPncPredictor, IDisposable
         for (var i = 0; i < segmentIds.Length; i++)
         {
             // Predictions for the BOS/EOS slots are skipped, matching the reference slice [1:length-1].
-            predictions.Add(new PncTokenPrediction((int)pre[i + 1], (int)post[i + 1], CapRow(cap, i + 1, capRowLength), seg[i + 1]));
+            // The label tensors are 2-D ([1, sequence]), so a single index would be read as a flat
+            // position and land outside the tensor.
+            predictions.Add(new PncTokenPrediction((int)pre[0, i + 1], (int)post[0, i + 1], CapRow(cap, i + 1, capRowLength), seg[0, i + 1]));
         }
 
         return predictions;
