@@ -5,9 +5,10 @@
 
 ## Current state
 
-- Music is the priority phase (user decision). Last completed music step: **19** (schedule + pingpong
-  sampler + committed golden gate tests) — awaiting acceptance. RNG is not landed yet: the golden tests use
-  an integer-formula ramp instead of a seeded Gaussian, because numpy's PCG64 is not reproducible in C#.
+- Music is the priority phase (user decision). Last completed music steps: **19** (schedule + pingpong
+  sampler + committed golden gate tests) and **18** (Gemma BPE tokenizer + golden tests) — both awaiting
+  acceptance. RNG is not landed yet: the golden tests use an integer-formula ramp instead of a seeded
+  Gaussian, because numpy's PCG64 is not reproducible in C#.
 - Last completed step outside music: **10** (PnC frontend checkbox, gated engine golden test, wiki pass) —
   awaiting acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding
   the batch to `MaxLength` (see Gotchas).
@@ -233,6 +234,37 @@
   committed. `MusicModelDefinition.Assets` carries the catalog-relative paths, so the gate checks those
   (`onnx/dit_q4.onnx`), not a bare filename. Verified against the real bundle: unit 286/286, integration
   Passed 32 / Failed 0 / Skipped 18, wiki check 236 mapped files.
+
+### Step 18 tokenizer (committed 2026-11-02)
+
+- `Microsoft.ML.Tokenizers.BpeTokenizer` has no byte fallback, so a custom BPE is required. Reuses the
+  existing `ITokenizer` from `SharpAudio.Core/Services/Pnc/ITokenizer.cs`; implementation is
+  `src/SharpAudio.Core/Services/Music/GemmaBpeTokenizer.cs`, reference is `tools/music/spike_tokenizer.py`
+  (checked against `tokenizers.Tokenizer.from_file`, which is why `tokenizers==0.21.0` was added to
+  `Dockerfile.spike`; `transformers` is not installed).
+- Reference facts: vocab 256000, merges 580604, byte_fallback True, fuse_unk True, ignore_merges False,
+  unk 3, pad 0, bos 2, eos 1, max piece length 31 (special pieces excluded), tokenizer_class
+  GemmaTokenizer, post_processor adds no special tokens.
+- Byte fallback resolves to a `<0xNN>` piece, not `chr(byte)`: byte 0 -> 217, 23 -> 240, 32 -> 249, 127 ->
+  344, 174 -> 391, 195 -> 412. A `chr()` lookup fails for bytes 0, 23 and 32 (no character piece). Every
+  byte 0-255 has a hex piece, so `fuse_unk` never fires; 0 merges involve a hex piece.
+- Pipeline order: the `Replace` normalizer runs *before* the `Split` pre-tokenizer, so nothing is left to
+  split on and the whole normalized text is one sequence. Word grouping must be recovered from the ▁ marker
+  in the pieces. normalize-first matches the reference on every realistic prompt; split-first differs on all
+  of them.
+- Merge rule: lowest-rank adjacent pair applied to *every* occurrence — matches on `aa aa` -> [6499,
+  28811] and `th th` -> [489, 580]. Whole-sequence fast path agrees with greedy on pure marker runs (2-29).
+- Known divergence: input already made of vocab pieces (`▁ ` + 25 markers) -> reference [139, 162],
+  normalize-first [164]. Cannot occur in a prompt, so the committed test asserts only samples where the two
+  agree.
+- Golden encodings (all match the reference) are in
+  `tests/SharpAudio.Api.IntegrationTests/GemmaBpeTokenizerGoldenTests.cs`, gated by `MusicModelGate` on the
+  asset `tokenizer/tokenizer.json`. Byte-fallback cases assert `ƹ` -> [415, 402] (a character absent from
+  the vocab) and `<0x17>` piece text.
+- Gotcha: a C# `\xNN` escape consumes following hex digits, so `"a\x17b"` reads as U+017B + 'b' and the
+  byte-fallback assertion fails. Use `\u0017` when the escape is followed by a hex-digit letter.
+- Verified: build clean, unit 286/286, integration Passed 35 / Failed 0 / Skipped 18 with the bundle
+  mounted, wiki check 238 mapped files.
 
 ## Gotchas
 

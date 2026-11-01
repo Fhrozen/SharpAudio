@@ -27,7 +27,7 @@ sections:
     - publish-images.sh
   spike-image:
     - Dockerfile.spike
-updated: 2026-11-01
+updated: 2026-11-02
 ---
 
 # SharpAudio Wiki — Docker Packaging
@@ -123,8 +123,11 @@ symlinks belong to that stage's filesystem. `node:24-alpine` is also the base of
 ### Spike image
 
 `Dockerfile.spike` is the Python parity/reference image (`python:3.12-slim`, pinned
-`onnxruntime`/`onnx`/`protobuf`/`sentencepiece`/`numpy` installed inside the image only — nothing is
-installed on the host). `tools/` and `out_refs/` are mounted read-only at run time rather than
+`onnxruntime`/`onnx`/`protobuf`/`sentencepiece`/`numpy`/`tokenizers` installed inside the image only —
+nothing is installed on the host). `tokenizers` is what the Gemma BPE spikes check themselves against;
+`transformers` is deliberately not installed, so `tools/music/spike_tokenizer.py` reimplements the
+pipeline from `tokenizer.json` alone and the two are compared. `tools/` and `out_refs/` are mounted
+read-only at run time rather than
 `COPY`ed, because `.dockerignore` excludes both, so the image stays small and the spikes run against
 the same bundle the gated tests use. It is the only way the `tools/music/` and `tools/pnc/` spikes may
 run; see [docs/wiki/testing.md](testing.md#running-tests).

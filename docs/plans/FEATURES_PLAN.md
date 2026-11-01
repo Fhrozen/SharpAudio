@@ -45,7 +45,7 @@
 | 15 | Diar | Worker/proto/endpoint wiring (`diarize`) | Not started |
 | 16 | Diar | Frontend + docs + integration test | Not started |
 | 17 | Music | ORT load spike + IO names | Done (awaiting acceptance) |
-| 18 | Music | Gemma tokenizer | Not started |
+| 18 | Music | Gemma tokenizer | Done (awaiting acceptance) |
 | 19 | Music | Schedule + pingpong sampler + RNG | Done (awaiting acceptance) |
 | 20 | Music | `StableAudioEngine` | Not started |
 | 21 | Music | Catalog/config/model cache | Not started |
@@ -102,7 +102,7 @@ Create this file, `FEATURES_MEMORY.md`, the builder agent file, a repo-memory po
 
 ### Phase 4 - Stable Audio music
 - **17**: gated spike: load 4 ONNX files in ORT 1.20.1 (MatMulNBits, GatherBlockQuantized, multi-file external data); dump input/output names/shapes/dtypes to memory. Bump ORT only if needed (ask first).
-- **18**: Gemma tokenizer from `tokenizer.json` (try `Microsoft.ML.Tokenizers`; fallback small custom BPE with byte fallback); max 256 tokens; golden tests.
+- **18**: Gemma tokenizer from `tokenizer.json` (try `Microsoft.ML.Tokenizers`; fallback small custom BPE with byte fallback); max 256 tokens; golden tests. Done: `Microsoft.ML.Tokenizers.BpeTokenizer` has no byte fallback, so the custom BPE is required — see [FEATURES_MEMORY.md](FEATURES_MEMORY.md#step-18-tokenizer-committed-2026-11-02).
 - **19**: LogSNRShift schedule (anchor -6.2, end 2.0, rate 0), pingpong step, seeded Gaussian RNG; pure + tests. `T_lat = ceil((s+6)*44100/8192)*2`.
 - **20**: `StableAudioEngine`: text encoder -> number conditioner -> DiT loop -> decoder; stereo float 44.1 kHz.
 - **21**: `MusicModelDefinition`, `musicModels` in `config.json`, `MusicModelCatalog`, cache assets from HF repo.

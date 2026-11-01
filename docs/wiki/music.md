@@ -27,14 +27,17 @@ sections:
   schedule-and-sampler:
     - src/SharpAudio.Core/Services/Music/MusicSchedule.cs
     - src/SharpAudio.Core/Services/Music/MusicSampler.cs
-updated: 2026-11-01
+  tokenizer:
+    - src/SharpAudio.Core/Services/Music/GemmaBpeTokenizer.cs
+updated: 2026-11-02
 ---
 
 # SharpAudio Wiki — Music Generation
 
 > Linked from [docs/LLM_WIKI.md](../LLM_WIKI.md). Music generation is a task family of its own: its
-> own executable, its own gRPC service, its own port range and its own worker pool. The schedule and the
-> sampler are implemented; the engine, the endpoint and the worker `Generate` handler are a later phase.
+> own executable, its own gRPC service, its own port range and its own worker pool. The schedule, the
+> sampler and the tokenizer are implemented; the engine, the endpoint and the worker `Generate` handler
+> are a later phase.
 
 ## Project layout
 
@@ -99,3 +102,24 @@ reproduced in C#. Golden values live in `tests/SharpAudio.Api.Tests/MusicSchedul
 `MusicSamplerGoldenTests.cs` and the gated `MusicEngineGoldenTests.cs`; the reference that produces them
 is `tools/music/spike_golden_values.py`, which pins the session to one intra-op thread — without that
 the reduction order changes the bits and the checksums are not reproducible from C#.
+
+## Tokenizer
+
+`GemmaBpeTokenizer` reads `tokenizer.json` from the bundle and implements `ITokenizer`, so the PnC and
+music paths share one interface. A custom BPE is required because `Microsoft.ML.Tokenizers.BpeTokenizer`
+has no byte fallback, and this vocab depends on it: bytes below 33 and most above 127 have no character
+piece, so a byte only resolves through the `<0xNN>` hex table. Three rules the stock library cannot
+reproduce, all verified against `tools/music/spike_tokenizer.py`:
+
+- the `Replace` normalizer maps " " to ▁ *before* the `Split` pre-tokenizer, so nothing is left to split
+  on and the whole normalized text is one sequence. Word grouping is recovered from the ▁ marker in the
+  pieces, which is why `Encode` groups by it rather than by whitespace;
+- greedy BPE takes the lowest-rank adjacent pair and applies it to *every* occurrence (`ignore_merges`
+  is false), settled by `aa aa` → `[6499, 28811]`;
+- `fuse_unk` never fires in practice, because every byte 0-255 has a hex piece.
+
+The one divergence from the reference is input already made of vocab pieces (`▁ ` plus 25 markers),
+which cannot occur in a prompt, so the committed test asserts only samples where the two agree. Golden
+encodings are in the gated `GemmaBpeTokenizerGoldenTests.cs`; the reference that produces them is
+`tools/music/spike_tokenizer.py`. No post_processor is applied — the graph's `input_ids` are the padded
+256-token window, and `tokenizer.json` adds no special tokens.

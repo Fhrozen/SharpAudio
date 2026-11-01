@@ -74,9 +74,11 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/PncEngineGoldenTests.cs
   music-golden-tests:
     - tests/SharpAudio.Api.IntegrationTests/MusicEngineGoldenTests.cs
+  gemma-bpe-tokenizer-golden-test:
+    - tests/SharpAudio.Api.IntegrationTests/GemmaBpeTokenizerGoldenTests.cs
   running-tests:
     - tests/run-tests.sh
-updated: 2026-11-01
+updated: 2026-11-02
 ---
 
 # SharpAudio Wiki — Testing
@@ -269,6 +271,18 @@ it is not a logsnr), and `padding_mask` True means the position is kept. Gated b
 `Support/MusicModelGate.cs` (`MUSIC_MODEL_DIR`, skipped when unset) so the bundle is not committed.
 `MusicScheduleGoldenTests` and `MusicSamplerGoldenTests` assert the same constants for the pure
 arithmetic, which needs no ONNX so they run unconditionally. See [docs/wiki/music.md](music.md).
+
+## Gemma BPE tokenizer golden test
+
+`tests/SharpAudio.Api.IntegrationTests/GemmaBpeTokenizerGoldenTests.cs` asserts
+`GemmaBpeTokenizer` against golden encodings produced by `tools/music/spike_tokenizer.py`, which checks
+the same inputs against `tokenizers.Tokenizer.from_file` on every run. The cases pin the three rules a
+stock BPE cannot reproduce: byte fallback resolving to a `<0xNN>` piece rather than `chr(byte)`, word
+grouping recovered from the ▁ marker because the normalizer runs before the pre-tokenizer, and the
+lowest-rank merge applying to every occurrence. Gated by `Support/MusicModelGate.cs` through
+`MUSIC_MODEL_DIR`, so `tokenizer.json` is not committed. Only samples where the reference and plain
+greedy BPE agree are asserted; they diverge on input already made of vocab pieces, which cannot occur
+in a prompt. See [docs/wiki/music.md](music.md#tokenizer).
 
 ## ModelCache concurrent-download race
 `ModelCache.EnsureModelAsync` serializes per-model downloads via a
