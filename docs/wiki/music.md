@@ -24,14 +24,17 @@ sections:
   worker-process-and-di-wiring:
     - src/SharpAudio.Core/Options/MusicWorkerOptions.cs
     - src/SharpAudio.Core/Services/MusicWorkerProxyGenerator.cs
-updated: 2026-10-25
+  schedule-and-sampler:
+    - src/SharpAudio.Core/Services/Music/MusicSchedule.cs
+    - src/SharpAudio.Core/Services/Music/MusicSampler.cs
+updated: 2026-11-01
 ---
 
 # SharpAudio Wiki — Music Generation
 
 > Linked from [docs/LLM_WIKI.md](../LLM_WIKI.md). Music generation is a task family of its own: its
-> own executable, its own gRPC service, its own port range and its own worker pool. Only the
-> scaffolding exists so far — the sampler and the ONNX graphs are a later phase.
+> own executable, its own gRPC service, its own port range and its own worker pool. The schedule and the
+> sampler are implemented; the engine, the endpoint and the worker `Generate` handler are a later phase.
 
 ## Project layout
 
@@ -77,3 +80,22 @@ scaffold alone.
 `music` key and calls `Generate` through the cached client with the usual single retry on
 `Unavailable`. There is no in-process implementation to fall back to yet, so the proxy is the whole
 path — `Enabled = false` is not a supported configuration for this task until an engine exists.
+
+## Schedule and sampler
+
+`MusicSchedule` is the logsnr-shift schedule from the bundle config: a straight line from the anchor
+(-6.2) to the end (2.0) because `rate` is 0, converted to `t` with `1 / (1 + exp(logsnr / 2))`. `t` is
+the raw noise fraction in [0,1], not the logsnr — the graph feeds its input straight into a sinusoidal
+time embedding, so a logsnr would have to be converted first. `LatentLength` is the latent count the
+duration implies, and the decoder audio length follows from the downsampling ratio.
+
+`MusicSampler` is the pingpong step, `denoised = x - t * dit(x, t)` then
+`x = (1 - t_next) * denoised + t_next * noise`, float32 throughout so the result matches the Python
+reference bit-for-bit. CFG is disabled (`cfg_scale = 1.0`), so there is no second branch.
+`PaddingMask` returns True for the positions attention keeps; the 64 memory tokens are always valid
+because the graph hard-codes them, so the mask covers only the latent positions. `Ramp` is the
+deterministic integer-formula input the golden tests feed, chosen because numpy's PCG64 cannot be
+reproduced in C#. Golden values live in `tests/SharpAudio.Api.Tests/MusicScheduleGoldenTests.cs`,
+`MusicSamplerGoldenTests.cs` and the gated `MusicEngineGoldenTests.cs`; the reference that produces them
+is `tools/music/spike_golden_values.py`, which pins the session to one intra-op thread — without that
+the reduction order changes the bits and the checksums are not reproducible from C#.

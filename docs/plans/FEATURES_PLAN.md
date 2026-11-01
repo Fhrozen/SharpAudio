@@ -46,7 +46,7 @@
 | 16 | Diar | Frontend + docs + integration test | Not started |
 | 17 | Music | ORT load spike + IO names | Done (awaiting acceptance) |
 | 18 | Music | Gemma tokenizer | Not started |
-| 19 | Music | Schedule + pingpong sampler + RNG | Not started |
+| 19 | Music | Schedule + pingpong sampler + RNG | Done (awaiting acceptance) |
 | 20 | Music | `StableAudioEngine` | Not started |
 | 21 | Music | Catalog/config/model cache | Not started |
 | 22 | Music | `IMusicGenerator` + pooling + router + options | Not started |

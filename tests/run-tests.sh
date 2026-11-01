@@ -79,6 +79,19 @@ case $TEST_TYPE in
         run_tests "Frontend" "frontend" || EXIT_CODE=$?
         ;;
 
+    spike)
+        echo "Running a Python parity spike inside the spike image (nothing installed on the host)..."
+        echo "Usage: $0 spike <script.py> [args...] - tools/ and out_refs/ are mounted read-only."
+        SCRIPT="${2:-tools/music/spike_ort_load.py}"
+        shift 2 2>/dev/null || true
+        if docker compose -f docker-compose.test.yml --profile spike run --rm spike "/spike/${SCRIPT}" "$@"; then
+            echo -e "${GREEN}✓ spike completed${NC}"
+        else
+            echo -e "${RED}✗ spike failed${NC}"
+            EXIT_CODE=$?
+        fi
+        ;;
+
     wiki)
         echo "Running wiki header/staleness check (also enforced in CI by WikiHeaderCoverageTests)..."
         echo "This needs git history, so it runs locally only."
@@ -121,7 +134,7 @@ case $TEST_TYPE in
     
     *)
         echo -e "${RED}Invalid test type: $TEST_TYPE${NC}"
-        echo "Usage: $0 [build|unit|integration|asr-model-tests|benchmarks|frontend|wiki|all]"
+        echo "Usage: $0 [build|unit|integration|asr-model-tests|benchmarks|frontend|spike|wiki|all]"
         exit 1
         ;;
 esac

@@ -1,6 +1,16 @@
+# Shared ceiling for every test container: 12 CPU threads and 12 GB of RAM, with swap left free.
+# `cpus` is a quota, not an affinity mask, so a container still reports 16 cores and ONNX Runtime
+# spawns 16 intra-op threads that get throttled to 12; the engine must set the thread count itself.
+# `memswap_limit: -1` is what keeps swap usable - `mem_limit` alone would cap swap at the same 12 GB.
+x-limits: &limits
+  cpus: "12"
+  mem_limit: 12g
+  memswap_limit: -1
+
 services:
   # Main application service for integration testing
   sharp-audio:
+    <<: *limits
     build:
       context: .
       dockerfile: Dockerfile
@@ -22,6 +32,7 @@ services:
 
   # Integration test runner
   integration-tests:
+    <<: *limits
     build:
       context: .
       dockerfile: Dockerfile.tests
@@ -41,6 +52,7 @@ services:
 
   # Unit test runner (doesn't need the app running)
   unit-tests:
+    <<: *limits
     build:
       context: .
       dockerfile: Dockerfile.tests
@@ -53,6 +65,7 @@ services:
   # CI build step: compiles Core + Api + every worker executable + the benchmark project
   # from the solution file, so a project that is not covered by the test runs still fails CI.
   build:
+    <<: *limits
     build:
       context: .
       dockerfile: Dockerfile.tests
@@ -65,6 +78,7 @@ services:
 
   # Optional benchmark category (BenchmarkDotNet); not part of `all`.
   benchmarks:
+    <<: *limits
     build:
       context: .
       dockerfile: Dockerfile.tests
@@ -82,6 +96,7 @@ services:
   # so it does NOT depend on the `sharp-audio` service. Downloads real TTS+ASR models; skipped by
   # default (ASR_MODEL_TESTS unset) and excluded from CI - see docs/ASR_IMPLEMENTATION_PLAN.md.
   asr-model-tests:
+    <<: *limits
     build:
       context: .
       dockerfile: Dockerfile.tests
@@ -95,15 +110,30 @@ services:
     profiles:
       - test
 
-  # Frontend checks: pnpm install + vue-tsc typecheck + vite build inside node:24-alpine,
-  # so the Vue toolchain runs on hosts without node/pnpm (see Dockerfile.frontend).
+  # Frontend checks: pnpm install + vue-tsc typecheck + vite build inside node:24-alpine, so the Vue
+  # toolchain runs on hosts without node/pnpm (see Dockerfile.frontend).
   frontend:
+    <<: *limits
     build:
       context: .
       dockerfile: Dockerfile.frontend
       target: frontend-check
     profiles:
       - test
+
+  # Python parity/reference runs for tools/ (see Dockerfile.spike). Not part of `all`: the spikes are
+  # the gate that produces the golden constants the committed tests assert, so they run on demand.
+  # tools/ and out_refs/ are mounted rather than COPYed - .dockerignore excludes both.
+  spike:
+    <<: *limits
+    build:
+      context: .
+      dockerfile: Dockerfile.spike
+    volumes:
+      - ./tools:/spike/tools:ro
+      - ./out_refs:/spike/out_refs:ro
+    profiles:
+      - spike
 
 volumes:
   model-cache:

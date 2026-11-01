@@ -5,6 +5,7 @@ covers:
   - Dockerfile
   - Dockerfile.tests
   - Dockerfile.frontend
+  - Dockerfile.spike
   - docker/**
   - dotnet.sh
   - dotnet.ps1
@@ -24,7 +25,9 @@ sections:
     - frontend.sh
     - generate-cert.sh
     - publish-images.sh
-updated: 2026-10-26
+  spike-image:
+    - Dockerfile.spike
+updated: 2026-11-01
 ---
 
 # SharpAudio Wiki — Docker Packaging
@@ -117,7 +120,16 @@ symlinks belong to that stage's filesystem. `node:24-alpine` is also the base of
 `Dockerfile`'s `frontend-build` stage, whose `dist/` output is copied into the API image's
 `wwwroot`.
 
-## Build and dev scripts
+### Spike image
+
+`Dockerfile.spike` is the Python parity/reference image (`python:3.12-slim`, pinned
+`onnxruntime`/`onnx`/`protobuf`/`sentencepiece`/`numpy` installed inside the image only — nothing is
+installed on the host). `tools/` and `out_refs/` are mounted read-only at run time rather than
+`COPY`ed, because `.dockerignore` excludes both, so the image stays small and the spikes run against
+the same bundle the gated tests use. It is the only way the `tools/music/` and `tools/pnc/` spikes may
+run; see [docs/wiki/testing.md](testing.md#running-tests).
+
+### Build and dev scripts
 
 - `dotnet.sh` — the Docker-based `dotnet` wrapper this repo standardizes on, since there is no local
   `dotnet` CLI in the dev environment. It runs the SDK image with the workspace mounted and passes

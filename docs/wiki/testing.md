@@ -15,6 +15,8 @@ sections:
     - tests/SharpAudio.Api.Tests/ModelCacheTests.cs
     - tests/SharpAudio.Api.Tests/ModelCatalogTests.cs
     - tests/SharpAudio.Api.Tests/ModelWarmupServiceTests.cs
+    - tests/SharpAudio.Api.Tests/MusicSamplerGoldenTests.cs
+    - tests/SharpAudio.Api.Tests/MusicScheduleGoldenTests.cs
     - tests/SharpAudio.Api.Tests/NemotronLanguagesTests.cs
     - tests/SharpAudio.Api.Tests/NemotronVocabularyTests.cs
     - tests/SharpAudio.Api.Tests/PncCollectorTests.cs
@@ -55,6 +57,7 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/ModelHealthTests.cs
     - tests/SharpAudio.Api.IntegrationTests/SpeechSynthesisTests.cs
     - tests/SharpAudio.Api.IntegrationTests/Support/AsrModelTestGate.cs
+    - tests/SharpAudio.Api.IntegrationTests/Support/MusicModelGate.cs
     - tests/SharpAudio.Api.IntegrationTests/SharpAudio.Api.IntegrationTests.csproj
     - tests/SharpAudio.Api.IntegrationTests/Support/AsrTestCorpus.cs
     - tests/SharpAudio.Api.IntegrationTests/Support/FfmpegTestEncoder.cs
@@ -69,9 +72,11 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/PncTokenizerGoldenTests.cs
   pnc-engine-golden-test:
     - tests/SharpAudio.Api.IntegrationTests/PncEngineGoldenTests.cs
+  music-golden-tests:
+    - tests/SharpAudio.Api.IntegrationTests/MusicEngineGoldenTests.cs
   running-tests:
     - tests/run-tests.sh
-updated: 2026-10-26
+updated: 2026-11-01
 ---
 
 # SharpAudio Wiki — Testing
@@ -102,6 +107,9 @@ updated: 2026-10-26
   `Reset` through a fake engine plus an injected span callback, so no weights are needed.
   `PncModelCatalogTests`, `PncTextApplierTests` and `PunctuatingTranscriberTests` cover the PnC
   wiring with a fake engine, catalog, model cache and engine pool, so no ONNX file is needed.
+  `MusicScheduleGoldenTests` and `MusicSamplerGoldenTests` assert the music schedule and the pingpong
+  step against constants captured from `tools/music/spike_golden_values.py`; they need no ONNX, so they
+  run unconditionally (see [Music golden tests](#music-golden-tests)).
   `ModelCacheTests` uses a fake `IHttpClientFactory` that counts `CreateClient` calls, so the cache
   is exercised without network: a fully warm cache never builds a client, a partial download is not
   recorded as ensured and is retried, and a model ensured once is answered from memory even after
@@ -199,6 +207,16 @@ when that path is mounted into the container. Gate numbers and the decision are 
   in `Dockerfile.frontend` (`node:24-alpine`), so no host node/pnpm is needed; `all` includes it.
   For a quick local check use `./frontend.sh install` then `./frontend.sh run typecheck` / `run build`.
   CI's `frontend` job runs the same three steps and `frontend/**` is in the workflow's `paths:` filter.
+- Spike: `./tests/run-tests.sh spike [script.py]` runs a Python parity reference in `Dockerfile.spike`
+  (`python:3.12-slim`, `spike` profile, so it is not part of `all`). `tools/` and `out_refs/` are mounted
+  read-only; `--profile` is a global compose flag and must come before `run`. The spikes are what produce
+  the golden constants the committed tests assert, so they run on demand rather than in CI.
+- Resource ceiling: every service in `docker-compose.test.yml` shares an `x-limits` anchor — 12 CPU
+  threads and 12 GB of RAM, with swap left free (`memswap_limit: -1`; `mem_limit` alone would cap swap
+  at the same 12 GB). `cpus` is a quota, not an affinity mask, so a container still reports 16 cores and
+  ONNX Runtime spawns 16 intra-op threads that are throttled to 12 — the engine has to set the thread
+  count itself. The 12 GB cap is the binding constraint for the music golden tests, which load the whole
+  `dit_q4` external-data bundle.
 - Wiki convention: `WikiHeaderCoverageTests` checks that every mapped source file is owned by exactly
   one `docs/wiki/*.md` `sections:` entry, that every anchor is a real heading, and that each file's
   one-line `wiki:` header matches. Staleness of the `updated` date needs git history, so it is checked
@@ -242,6 +260,15 @@ downloaded bundle (`config.yaml`, `.model`, `.onnx`), skipped when unset. `docke
 mounts `./model-cache` but not `./out_refs`, so point the env var at a path visible in the
 container. Golden text is ASR-shaped: the engine cleans its input before tokenizing, so the
 expectation is the reference run on the cleaned text.
+
+## Music golden tests
+
+`tests/SharpAudio.Api.IntegrationTests/MusicEngineGoldenTests.cs` asserts the two sampler semantics the
+C# engine depends on against the real DiT graph: `t` is the raw noise fraction (a counter-golden proves
+it is not a logsnr), and `padding_mask` True means the position is kept. Gated by
+`Support/MusicModelGate.cs` (`MUSIC_MODEL_DIR`, skipped when unset) so the bundle is not committed.
+`MusicScheduleGoldenTests` and `MusicSamplerGoldenTests` assert the same constants for the pure
+arithmetic, which needs no ONNX so they run unconditionally. See [docs/wiki/music.md](music.md).
 
 ## ModelCache concurrent-download race
 `ModelCache.EnsureModelAsync` serializes per-model downloads via a

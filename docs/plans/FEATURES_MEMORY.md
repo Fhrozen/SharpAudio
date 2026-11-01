@@ -5,9 +5,12 @@
 
 ## Current state
 
-- Last completed step: **10** (PnC frontend checkbox, gated engine golden test, wiki pass) — awaiting
-  acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding the
-  batch to `MaxLength` (see Gotchas).
+- Music is the priority phase (user decision). Last completed music step: **19** (schedule + pingpong
+  sampler + committed golden gate tests) — awaiting acceptance. RNG is not landed yet: the golden tests use
+  an integer-formula ramp instead of a seeded Gaussian, because numpy's PCG64 is not reproducible in C#.
+- Last completed step outside music: **10** (PnC frontend checkbox, gated engine golden test, wiki pass) —
+  awaiting acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding
+  the batch to `MaxLength` (see Gotchas).
 - Next step: **11** (diar), blocked on hosted Sortformer ONNX URLs; step 40's gate question is still
   unanswered.
 - Re-review pass (2026-10-26, the 17 drift items): docs/wiki/plan/memory now agree with code. One real
@@ -196,8 +199,40 @@
 - Decoder output dim is the symbolic `8192*s1`; measured `t_lat=16 -> 65536`, i.e. output length = `t_lat * 4096` (`t_lat = 2*s1`).
 - `number_conditioner` returns `(1,1,768)`: squeeze to `(1,768)` for `global_embed`, and append as token 257 to the
   `(1,256,768)` text encoder output to build `cross_attn_cond` `(1,257,768)`.
-- Open for step 19/20: what `t` means (raw `t` in [0,1] vs logsnr) and `padding_mask` polarity. `padding_mode: "learned"`
-  in `config.json` means `attention_mask` is meaningful, not decorative.
+- `t` is the raw noise fraction in [0,1], not a logsnr (settled 2026-11-01): the graph feeds `t` straight into
+  a sinusoidal time embedding (Unsqueeze, Mul by an exponent table, Cos, Concat with the sine half), so a
+  logsnr must be converted first. Counter-golden proves the two readings differ: `t=0.5` raw is
+  `c6bb5c4466f0791d`, `t=0.5` read as logsnr (`t_eff=0.437823`) is `67d56b2252895201`.
+- `padding_mask` True = valid/kept (settled 2026-11-01). Polarity cannot be read from the graph output — rotary
+  position embeddings make rows position-dependent even with constant input — so it was settled by exposing the
+  gate node `mul_354` `(1,16,80,64)`: all True has no zero positions, all False zeroes all 16 latent rows with
+  memory intact, only position 0 True zeroes 1-15. No `Where` consumes the mask; it is a multiplicative gate on
+  the attention operand. The 64 memory tokens are always valid because `Concat(ones[1,64], padding_mask)`
+  hard-codes them. C# cannot expose an intermediate node, so the committed test pins polarity by construction.
+- `padding_mode: "learned"` in `config.json` means `attention_mask` is meaningful, not decorative.
+
+### Step 19 golden values (schedule + sampler, committed 2026-11-01)
+
+- Reference: `tools/music/spike_golden_values.py` in the spike image. Golden inputs come from an integer
+  formula (`((k * 7919 + 104729 + offset) % 1000003) / 1000003.0 * 0.08 - 0.04`, float32) rather than a
+  seeded RNG, because numpy's PCG64 cannot be reproduced in C#. The session must pin
+  `intra_op_num_threads = 1` (`SessionOptions { IntraOpNumThreads = 1 }`) or parallel reduction order changes
+  the bits and the checksums are not reproducible from C#.
+- Schedule (steps 8, anchor -6.2, end 2.0, rate 0): `0.956893, 0.925137, 0.873091, 0.792959, 0.680733,
+  0.542752, 0.397885, 0.268941`. `t_lat`: 10 s -> 174/712704, 30 s -> 388/1589248, 384 s -> 4200/17203200.
+- DiT checksums (T_lat 16, deterministic inputs, all-valid mask): `50b6a063e14c1e46, 8b2b211167a99794,
+  c2550db33540ef76, 49ce365d3a3a6704, d070cbe21355275c, ee41435b7bb5ba90, ff45977825aff5e6,
+  e750286dda2721ed`; masks at t=0.5: all-valid `c6bb5c4466f0791d`, all-masked `a299075d597bd91d`, only
+  position 0 valid `c094e8aaa1dd5a5b`.
+- Pure arithmetic (no ONNX): ramp `76612b9d13d5a99e`, offset 1 `593fdc2193073c51`, offset 2
+  `6ff9d72aadbe19a8`, pingpong step `e9435609ce5c7904`.
+- The reference rounds `t` to 6 decimals before casting to float32, so the C# test must round too — the
+  unrounded double lands on a different float32 and a different checksum (`67d56b2252895201` vs
+  `c1a6aa2851635bfc`).
+- Gate: `tests/SharpAudio.Api.IntegrationTests/Support/MusicModelGate.cs` (`MUSIC_MODEL_DIR`), bundle not
+  committed. `MusicModelDefinition.Assets` carries the catalog-relative paths, so the gate checks those
+  (`onnx/dit_q4.onnx`), not a bare filename. Verified against the real bundle: unit 286/286, integration
+  Passed 32 / Failed 0 / Skipped 18, wiki check 236 mapped files.
 
 ## Gotchas
 
