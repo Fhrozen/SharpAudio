@@ -5,6 +5,7 @@ using SharpAudio.Core.Models;
 using SharpAudio.Core.Options;
 using SharpAudio.Core.Services;
 using SharpAudio.Core.Services.AudioDecoders;
+using SharpAudio.Core.Services.Music;
 using SharpAudio.Core.Services.Pnc;
 using SharpAudio.Core.Worker;
 using SharpAudio.Worker.Asr.Grpc;
@@ -253,13 +254,18 @@ if (mode.Asr)
 }
 
 // Music and diarization are worker-only tasks today: neither has an in-process engine, so the
-// proxy is the whole path. No warmup service is registered because the model catalogs for these
-// tasks arrive with their engine phases.
+// proxy is the whole path. Music has its catalog now, so cached assets can be validated against it.
 if (mode.Music)
 {
     var musicWorkerOptions = builder.Configuration.GetSection(MusicWorkerOptions.SectionName).Get<MusicWorkerOptions>() ?? new MusicWorkerOptions();
 
+    builder.Services.AddSingleton<IMusicModelCatalog, MusicModelCatalog>();
+
     Console.WriteLine("[SharpAudio] Music worker mode ENABLED - models will run in separate processes");
+    Console.WriteLine("[SharpAudio] Music models are used under the Stability AI Community License " +
+                      "(https://stability.ai/community-license); the text encoder is subject to the Gemma " +
+                      "Terms of Use (https://ai.google.dev/gemma/terms). Both require attribution, so " +
+                      "'Powered by Stability AI' must stay visible wherever music output is served.");
     RegisterWorkerTask(builder.Services, new WorkerTaskDescriptor(
         MusicWorkerKey,
         musicWorkerOptions,

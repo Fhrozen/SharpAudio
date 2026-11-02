@@ -68,7 +68,7 @@ sections:
     - src/SharpAudio.Core/Services/TextSanitizer.cs
   build-tooling-note:
     - src/SharpAudio.Api/SharpAudio.Api.csproj
-updated: 2026-10-26
+updated: 2026-11-02
 ---
 
 # SharpAudio Wiki — Backend Architecture (TTS baseline)
@@ -84,6 +84,10 @@ updated: 2026-10-26
 HTTP request → Program.cs minimal API endpoint → IModelCatalog (validate model) →
 IModelCache (ensure model files downloaded) → ITtsSynthesizer (do the work) → response
 ```
+
+Startup also prints the license terms for the task being served, because the music bundle is not free of
+conditions: the Stability AI Community License needs registration for commercial use and the Gemma text
+encoder carries its own terms, so the notice is emitted whenever `SERVER_MODE` includes music.
 
 Per-connection allocation in `Program.cs` is deliberately flat, because streaming and upload requests are
 the paths that repeat:

@@ -143,5 +143,33 @@
       ],
       "supportedLanguages": ["en"]
     }
+  ],
+  "musicModels": [
+    {
+      "name": "stable-audio-3-small-music",
+      "displayName": "Stable Audio 3 Small Music",
+      "description": "Stability AI Stable Audio 3 small music model (int4 ONNX, four graphs, Gemma text encoder). Used under the Stability AI Community License; the text encoder is subject to the Gemma Terms of Use.",
+      "engine": "stable-audio",
+      "modelPath": "",
+      "assets": [
+        { "relativePath": "config.json", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/config.json" },
+        { "relativePath": "tokenizer/tokenizer.json", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/tokenizer/tokenizer.json" },
+        { "relativePath": "onnx/text_encoder_q4.onnx", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/text_encoder_q4.onnx" },
+        { "relativePath": "onnx/text_encoder_q4_chunk_0.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/text_encoder_q4_chunk_0.data" },
+        { "relativePath": "onnx/text_encoder_q4_chunk_1.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/text_encoder_q4_chunk_1.data" },
+        { "relativePath": "onnx/dit_q4.onnx", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/dit_q4.onnx" },
+        { "relativePath": "onnx/dit_q4_chunk_0.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/dit_q4_chunk_0.data" },
+        { "relativePath": "onnx/dit_q4_chunk_1.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/dit_q4_chunk_1.data" },
+        { "relativePath": "onnx/dit_q4_chunk_2.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/dit_q4_chunk_2.data" },
+        { "relativePath": "onnx/dit_q4_chunk_3.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/dit_q4_chunk_3.data" },
+        { "relativePath": "onnx/decoder_q4.onnx", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/decoder_q4.onnx" },
+        { "relativePath": "onnx/decoder_q4_chunk_0.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/decoder_q4_chunk_0.data" },
+        { "relativePath": "onnx/number_conditioner.onnx", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/number_conditioner.onnx" },
+        { "relativePath": "LICENSE.md", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/LICENSE.md" },
+        { "relativePath": "LICENSE_GEMMA.md", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/LICENSE_GEMMA.md" },
+        { "relativePath": "NOTICE", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/NOTICE" }
+      ],
+      "supportedLanguages": []
+    }
   ]
 }

@@ -5,11 +5,12 @@
 
 ## Current state
 
-- Music is the priority phase (user decision). Last completed music steps: **20** (`StableAudioEngine`,
-  four graphs, stereo float 44.1 kHz) and **19** (schedule + pingpong sampler + committed golden gate
-  tests) — both awaiting acceptance. Step 19's committed values were superseded by the schedule decision
-  below and recaptured. RNG is landed as an injectable `LatentNoiseSource`: the golden tests feed an
-  integer-formula ramp because numpy's PCG64 is not reproducible in C#, and `SeededGaussian` is the
+- Music is the priority phase (user decision). Last completed music steps: **21** (`MusicModelCatalog`,
+  `musicModels` in `config.json`, license notice in startup output and `docs/MODELS.md`), **20**
+  (`StableAudioEngine`, four graphs, stereo float 44.1 kHz) and **19** (schedule + pingpong sampler +
+  committed golden gate tests) — all awaiting acceptance. Step 19's committed values were superseded by the
+  schedule decision below and recaptured. RNG is landed as an injectable `LatentNoiseSource`: the golden tests
+  feed an integer-formula ramp because numpy's PCG64 is not reproducible in C#, and `SeededGaussian` is the
   production source, tested for determinism only.
 - Last completed step outside music: **10** (PnC frontend checkbox, gated engine golden test, wiki pass) —
   awaiting acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding
@@ -48,8 +49,9 @@
   permission for step 10 with three decisions: change the code default of `AudioDecoderOptions.FallbackMode`
   to **Managed** (the wiki env table already says Managed; the code still says `Ffmpeg` and is not yet
   changed), keep `amr` documented as **ffmpeg-only**, and start with step 10.
-- Test counts are stale throughout this file: the real numbers are **228 test methods / 274 test cases**
-  across 40 files in the two test projects. The old 119 / 106 / 160 split no longer holds
+- Test counts are stale throughout this file: the real numbers are **300 unit test cases** (295 before the
+  step 21 catalog tests) and **59 integration cases** (41 pass / 18 skip with the music bundle mounted,
+  29 pass / 30 skip without it). The old 119 / 106 / 160 split no longer holds
   (`WikiHeaderCoverageTests` is one theory inside the unit project, not a separate suite).
 - Step 38's log row overstates its coverage: the sniffer dispatch table, registry preference/fallback-mode
   and converter tests exist, but there is **no** corrupt-input `InvalidDataException` test, no NAudio
@@ -312,6 +314,24 @@
   test uses t_lat 16 (~10 s).
 - Verified: build clean, unit 295/295, integration Passed 41 / Failed 0 / Skipped 18 with the bundle
   mounted and Passed 29 / Skipped 30 without it, wiki check 242 mapped files.
+
+### Step 21 catalog (committed 2026-11-02)
+
+- Asset list is exactly what an ORT session needs: each graph's `.onnx` plus the external `.data` files its
+  initializers reference, `config.json`, `tokenizer/tokenizer.json`, and the three license texts. The
+  `*_chunks.json` manifests are **not** assets — `tools/music/probe_required_files.py` loads all four graphs
+  without them, and `MusicBundleConfig` derives the ONNX file name from the manifest name rather than reading it.
+- License texts are assets because attribution ships with the bundle (the agreement requires a copy of itself,
+  a retained `NOTICE`, and prominent "Powered by Stability AI").
+- License terms read from the bundle: Stability AI Community License — research/non-commercial free, commercial
+  allowed but requires registration at stability.ai/community-license, and terminates above US$1,000,000 annual
+  revenue. Gemma Terms of Use apply to the text encoder (`LICENSE_GEMMA.md`, `NOTICE`).
+- Notice is printed at startup for `SERVER_MODE` including music, and `docs/MODELS.md` gained a Stable Audio 3
+  Small Music entry. `IMusicModelCatalog` is registered in `Program.cs`; the worker still resolves its own
+  catalog in its own process (step 23 wires the proto/handler).
+- Repo: `https://huggingface.co/lsb/stable-audio-3-small-music-onnx`, 16 default asset paths.
+- Verified: build clean, unit 300/300 (5 new catalog tests), integration unchanged (41/18 with bundle, 29/30
+  without), wiki check 244 mapped files.
 
 ## Gotchas
 

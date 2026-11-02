@@ -642,6 +642,18 @@ curl -X POST http://localhost:5768/v1/audio/speech \
 - **Attribution:** Required
 - **Source:** https://huggingface.co/onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4
 
+### Stable Audio 3 Small Music
+
+- **License:** Stability AI Community License
+- **Commercial Use:** Allowed only after registering at https://stability.ai/community-license; the license
+  terminates for anyone generating more than US $1,000,000 annual revenue, who must then request an
+  enterprise license
+- **Attribution:** Required — a copy of the agreement must ship with the model, the `NOTICE` file must be
+  retained, and "Powered by Stability AI" must be displayed on a related page or product documentation
+- **Text encoder:** Subject to the Gemma Terms of Use (https://ai.google.dev/gemma/terms), which the
+  bundle ships as `LICENSE_GEMMA.md`
+- **Source:** https://huggingface.co/lsb/stable-audio-3-small-music-onnx
+
 **Note:** Always verify license terms before production use.
 
 ---

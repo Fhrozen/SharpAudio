@@ -100,7 +100,7 @@ gives the same answer directly.
 | [frontend.md](wiki/frontend.md) | `frontend/` | `app-vue`, `components`, `audio-worklets`, `types`, `build-dev`, `entry-point-and-presets`, `capability-discovery` |
 | [docker-packaging.md](wiki/docker-packaging.md) | `Dockerfile`, `docker/`, root scripts | `image-stages`, `known-fixes`, `build-and-dev-scripts` |
 | [worker-core.md](wiki/worker-core.md) | `src/SharpAudio.Core` | `core-project-layout`, `shared-grpc-contract`, `worker-bootstrap`, `worker-service-base`, `single-active-engine-pool`, `worker-task-descriptor`, `server-mode-values` |
-| [music.md](wiki/music.md) | `src/SharpAudio.Worker.Music`, `Protos/music.proto`, music model/contract/options/service files | `project-layout`, `grpc-contract`, `domain-model-and-abstractions`, `worker-scaffold`, `worker-process-and-di-wiring` |
+| [music.md](wiki/music.md) | `src/SharpAudio.Worker.Music`, `Protos/music.proto`, music model/contract/options/service files | `project-layout`, `grpc-contract`, `domain-model-and-abstractions`, `worker-scaffold`, `worker-process-and-di-wiring`, `schedule-and-sampler`, `tokenizer`, `engine`, `model-catalog` |
 | [diarization.md](wiki/diarization.md) | `src/SharpAudio.Worker.Diar`, `Protos/diarization.proto`, diarization model/service/options files | `project-layout`, `grpc-contract`, `domain-model-and-abstractions`, `worker-scaffold`, `worker-process-and-di-wiring` |
 | [testing.md](wiki/testing.md) | `tests/` | `unit-tests`, `integration-tests`, `running-tests`, `circular-tts-asr-model-tests`, `pnc-tokenizer-golden-test`, `pnc-engine-golden-test`, `modelcache-concurrent-download-race`, `benchmarks` |
 

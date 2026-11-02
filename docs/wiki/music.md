@@ -33,6 +33,8 @@ sections:
     - src/SharpAudio.Core/Services/Music/StableAudioEngine.cs
     - src/SharpAudio.Core/Services/Music/MusicBundleConfig.cs
     - src/SharpAudio.Core/Services/Music/LatentNoiseSource.cs
+  model-catalog:
+    - src/SharpAudio.Core/Services/Music/MusicModelCatalog.cs
 updated: 2026-11-02
 ---
 
@@ -40,7 +42,7 @@ updated: 2026-11-02
 
 > Linked from [docs/LLM_WIKI.md](../LLM_WIKI.md). Music generation is a task family of its own: its
 > own executable, its own gRPC service, its own port range and its own worker pool. The schedule, the
-> sampler, the tokenizer and the engine are implemented; the catalog, the endpoint and the worker
+> sampler, the tokenizer, the engine and the model catalog are implemented; the endpoint and the worker
 > `Generate` handler are a later phase.
 
 ## Project layout
@@ -138,6 +140,19 @@ committed test therefore asserts the three reproducible graphs stage by stage, t
 mapping on a deterministic input, and only the decoder properties its randomness cannot affect: output
 length, values inside [-1, 1], and the zeroed padded tail. See
 [docs/wiki/testing.md](testing.md#engine-golden-test).
+
+## Model catalog
+
+`MusicModelCatalog` follows the same shape as the ASR and PnC catalogs: `ModelCatalogBase<MusicModelDefinition>`
+with a built-in default model and a `musicModels` section in `config.json` overriding it. The asset list is
+deliberately exactly what an ORT session needs — each graph's `.onnx` plus the external `.data` files its
+initializers reference, `config.json`, `tokenizer/tokenizer.json`, and the license texts. The `*_chunks.json`
+manifests in the repo are not assets because nothing reads them at runtime (`MusicBundleConfig` derives the ONNX
+file name from the manifest name, and `tools/music/probe_required_files.py` confirms every graph loads without
+them). The license texts are assets because attribution ships with the bundle: `LICENSE.md`, `LICENSE_GEMMA.md`
+and `NOTICE` are cached alongside the model so the terms travel with it. Startup prints the same notice (see
+[backend-architecture](backend-architecture.md#request-flow)) and the full terms are in
+[docs/MODELS.md](../MODELS.md#model-licensing).
 
 ## Tokenizer
 
