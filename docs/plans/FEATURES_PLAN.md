@@ -49,7 +49,7 @@
 | 19 | Music | Schedule + pingpong sampler + RNG | Done (awaiting acceptance) |
 | 20 | Music | `StableAudioEngine` (four graphs, stereo float) | Done (awaiting acceptance) |
 | 21 | Music | Catalog/config/model cache | Done (awaiting acceptance) |
-| 22 | Music | `IMusicGenerator` + pooling + router + options | Not started |
+| 22 | Music | `IMusicGenerator` + pooling + router + options | Done (awaiting acceptance) |
 | 23 | Music | `music.proto` + worker service + manager key | Not started |
 | 24 | Music | `SERVER_MODE` + `POST /v1/audio/music` + encoding | Not started |
 | 25 | Music | Docker targets/env + license notices | Not started |

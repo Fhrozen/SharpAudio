@@ -253,26 +253,61 @@ if (mode.Asr)
         sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ModelCacheOptions>>()));
 }
 
-// Music and diarization are worker-only tasks today: neither has an in-process engine, so the
-// proxy is the whole path. Music has its catalog now, so cached assets can be validated against it.
+// Diarization is still worker-only. Music has an in-process engine now, so it follows the same
+// worker/in-process split as TTS and ASR: the router dispatches by engine, and the worker proxy is its
+// fallback for engines no in-process handler claims.
 if (mode.Music)
 {
     var musicWorkerOptions = builder.Configuration.GetSection(MusicWorkerOptions.SectionName).Get<MusicWorkerOptions>() ?? new MusicWorkerOptions();
 
     builder.Services.AddSingleton<IMusicModelCatalog, MusicModelCatalog>();
+    builder.Services.AddSingleton<IMusicEnginePool, MusicEnginePool>();
 
-    Console.WriteLine("[SharpAudio] Music worker mode ENABLED - models will run in separate processes");
     Console.WriteLine("[SharpAudio] Music models are used under the Stability AI Community License " +
                       "(https://stability.ai/community-license); the text encoder is subject to the Gemma " +
                       "Terms of Use (https://ai.google.dev/gemma/terms). Both require attribution, so " +
                       "'Powered by Stability AI' must stay visible wherever music output is served.");
-    RegisterWorkerTask(builder.Services, new WorkerTaskDescriptor(
-        MusicWorkerKey,
-        musicWorkerOptions,
-        (channel, request, ct) => new WorkerMusic.WorkerMusicClient(channel)
-            .HealthCheckAsync(request, cancellationToken: ct).ResponseAsync));
-    builder.Services.AddSingleton<MusicWorkerProxyGenerator>();
-    builder.Services.AddSingleton<IMusicGenerator>(sp => sp.GetRequiredService<MusicWorkerProxyGenerator>());
+
+    if (musicWorkerOptions.Enabled)
+    {
+        Console.WriteLine("[SharpAudio] Music worker mode ENABLED - models will run in separate processes");
+        RegisterWorkerTask(builder.Services, new WorkerTaskDescriptor(
+            MusicWorkerKey,
+            musicWorkerOptions,
+            (channel, request, ct) => new WorkerMusic.WorkerMusicClient(channel)
+                .HealthCheckAsync(request, cancellationToken: ct).ResponseAsync));
+        builder.Services.AddSingleton<MusicWorkerProxyGenerator>();
+
+        // The proxy is the router's fallback, so a music model whose engine has no in-process handler
+        // still reaches a worker. Registering the router as the warmer keeps warmup routing like a request.
+        builder.Services.AddSingleton<IMusicGenerator>(sp => new MusicGeneratorRouter(
+            new Dictionary<string, IMusicGenerator>(), sp.GetRequiredService<MusicWorkerProxyGenerator>()));
+        builder.Services.AddSingleton<IEngineWarmer<MusicModelDefinition>>(
+            sp => sp.GetRequiredService<MusicGeneratorRouter>());
+    }
+    else
+    {
+        Console.WriteLine("[SharpAudio] Music worker mode DISABLED - models will run in-process");
+        builder.Services.AddSingleton<MusicGenerator>(sp => new MusicGenerator(
+            sp.GetRequiredService<IMusicEnginePool>(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<MusicWorkerOptions>>().Value));
+        builder.Services.AddSingleton<IMusicGenerator>(sp => new MusicGeneratorRouter(
+            new Dictionary<string, IMusicGenerator> { [MusicGenerator.StableAudioEngine] = sp.GetRequiredService<MusicGenerator>() }));
+        builder.Services.AddSingleton<IEngineWarmer<MusicModelDefinition>>(sp => sp.GetRequiredService<MusicGenerator>());
+        builder.Services.AddHostedService(sp => new IdleMonitorService(
+            sp.GetRequiredService<ILogger<IdleMonitorService>>(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ModelIdleMonitorOptions>>(),
+            sp.GetRequiredService<MusicGeneratorRouter>(),
+            "Music"));
+    }
+
+    builder.Services.AddHostedService(sp => new ModelWarmupService<MusicModelDefinition>(
+        sp.GetRequiredService<IMusicModelCatalog>(),
+        sp.GetRequiredService<IModelCache>(),
+        sp.GetRequiredService<ILoggerFactory>(),
+        "Music",
+        sp.GetRequiredService<IEngineWarmer<MusicModelDefinition>>(),
+        sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ModelCacheOptions>>()));
 }
 
 if (mode.Diar)

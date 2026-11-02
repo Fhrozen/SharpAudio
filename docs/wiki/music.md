@@ -33,6 +33,10 @@ sections:
     - src/SharpAudio.Core/Services/Music/StableAudioEngine.cs
     - src/SharpAudio.Core/Services/Music/MusicBundleConfig.cs
     - src/SharpAudio.Core/Services/Music/LatentNoiseSource.cs
+  generator-and-pooling:
+    - src/SharpAudio.Core/Services/Music/MusicEnginePool.cs
+    - src/SharpAudio.Core/Services/Music/MusicGenerator.cs
+    - src/SharpAudio.Core/Services/Music/MusicGeneratorRouter.cs
   model-catalog:
     - src/SharpAudio.Core/Services/Music/MusicModelCatalog.cs
 updated: 2026-11-02
@@ -42,8 +46,8 @@ updated: 2026-11-02
 
 > Linked from [docs/LLM_WIKI.md](../LLM_WIKI.md). Music generation is a task family of its own: its
 > own executable, its own gRPC service, its own port range and its own worker pool. The schedule, the
-> sampler, the tokenizer, the engine and the model catalog are implemented; the endpoint and the worker
-> `Generate` handler are a later phase.
+> sampler, the tokenizer, the engine, the model catalog and the generator/pool layer are implemented; the
+> endpoint and the worker `Generate` handler are a later phase.
 
 ## Project layout
 
@@ -83,12 +87,14 @@ scaffold alone.
 
 `MusicWorkerOptions` is the music config section: its own executable, its own port range (50251) and a
 60 s startup timeout. Music is the only task where the *response* carries the bulk of the payload, so
-`MaxReceiveMessageBytes` (100 MB) is the large limit and `MaxSendMessageBytes` stays at 10 MB.
+`MaxReceiveMessageBytes` (100 MB) is the large limit and `MaxSendMessageBytes` stays at 10 MB. It also
+holds the request policy — `DefaultDurationSeconds` (30), `MaxDurationSeconds` (384) and `MaxSteps` (64) —
+resolved by `ResolveDurationSeconds`/`ResolveSteps`/`ResolveSeed`, so both routes apply the same rules.
 
 `MusicWorkerProxyGenerator` resolves the keyed `WorkerProcessManager` and `WorkerChannelCache` for the
 `music` key and calls `Generate` through the cached client with the usual single retry on
-`Unavailable`. There is no in-process implementation to fall back to yet, so the proxy is the whole
-path — `Enabled = false` is not a supported configuration for this task until an engine exists.
+`Unavailable`. It is the router's fallback for engines no in-process handler claims, so worker mode is
+still the whole path for the shipped model; `Enabled = false` now runs the in-process generator instead.
 
 ## Schedule and sampler
 
@@ -140,6 +146,32 @@ committed test therefore asserts the three reproducible graphs stage by stage, t
 mapping on a deterministic input, and only the decoder properties its randomness cannot affect: output
 length, values inside [-1, 1], and the zeroed padded tail. See
 [docs/wiki/testing.md](testing.md#engine-golden-test).
+
+## Generator and pooling
+
+`MusicEnginePool` is the music `EnginePool<IMusicEngine>` with the engine factory; the key is
+`"{engine}:{name}"` like every other pool. The tokenizer path is fixed (`tokenizer/tokenizer.json`) because
+the bundle layout is fixed, and it matches the asset list the catalog declares.
+
+`MusicGenerator` is the request boundary: it resolves duration/steps/seed against `MusicWorkerOptions`, then
+runs the engine and encodes the interleaved float output with `WavAudioUtils.EncodeFloatAsWav`. Two things
+that are easy to get wrong:
+
+- clamping lives here, not in the engine, because it is request policy. The engine clamps to the number
+  conditioner's own range, which is a different limit, so the generator applies the task cap first and the
+  engine's range second, and the trim length matches what the engine actually produced;
+- the engine returns the whole latent including the zeroed headroom, so the generator trims to the requested
+  duration per channel. Upstream does the same with `cut_to_seconds_total`; without the trim a 10 s request
+  returns the whole padded latent rather than 10 s.
+
+`MusicGeneratorRouter` dispatches by `model.Engine` with a handler per engine plus an optional fallback, so
+worker mode and in-process mode share one dispatch shape. Warmup routes exactly like a request. The router
+cannot implement `IEngineWarmer<T>` through `IMusicGenerator` — the generator interface has no warmup — so it
+resolves the warmer on the handler when the handler is one.
+
+`WavAudioUtils.EncodeFloatAsWav` is the repo's first interleaved float-to-PCM16 writer; the existing
+`EncodeMono16kWav` is the same loop with `channels = 1`. The generator's clamping and trim are asserted in
+`tests/SharpAudio.Api.Tests/MusicGeneratorTests.cs`, which uses a fake engine so no ONNX is loaded.
 
 ## Model catalog
 

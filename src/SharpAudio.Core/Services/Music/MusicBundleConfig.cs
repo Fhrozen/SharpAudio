@@ -29,7 +29,7 @@ public sealed class MusicBundleConfig
     public int MaxSeconds { get; init; }
 
     /// <summary>Graph name to ONNX file name, relative to the bundle.</summary>
-    public IReadOnlyDictionary<string, string> GraphFiles { get; init; }
+    public required IReadOnlyDictionary<string, string> GraphFiles { get; init; }
 
     public static MusicBundleConfig LoadFile(string path)
     {

@@ -77,7 +77,11 @@ public static class WavAudioUtils
     }
 
     /// <summary>Encode already-decoded mono float samples as a 16 kHz PCM16 WAV, e.g. one VAD span.</summary>
-    public static byte[] EncodeMono16kWav(float[] samples)
+    public static byte[] EncodeMono16kWav(float[] samples) => EncodeFloatAsWav(samples, sampleRate: 16000);
+
+    /// <summary>Encode interleaved float samples as a PCM16 WAV. Mono is the same loop with channels = 1;
+    /// the music engine's output is already interleaved, so this is the writer the music path uses.</summary>
+    public static byte[] EncodeFloatAsWav(float[] samples, int sampleRate, int channels = 1)
     {
         var pcm = new byte[samples.Length * 2];
 
@@ -90,7 +94,7 @@ public static class WavAudioUtils
             pcm[i * 2 + 1] = (byte)(value >> 8);
         }
 
-        return WrapPcm16MonoAsWav(pcm, sampleRate: 16000);
+        return WrapPcmAsWav(pcm, sampleRate, channels);
     }
 
     /// <summary>Wraps raw 16-bit PCM mono samples in a minimal RIFF/WAV header.</summary>

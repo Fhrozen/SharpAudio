@@ -66,7 +66,7 @@ sections:
   vad-and-timestamp-segments:
     - src/SharpAudio.Core/Services/SegmentMerger.cs
     - src/SharpAudio.Core/Models/TranscriptionSegment.cs
-updated: 2026-10-26
+updated: 2026-11-02
 ---
 
 # SharpAudio Wiki — ASR Engines (Whisper + Nemotron)
@@ -133,6 +133,9 @@ Parallel abstraction to the TTS one, added alongside it (not replacing it):
   for duration metrics, `ReadMonoFloat`/resampling, `ResampleToMono16kWav`. It is also the repo's
   single RIFF writer (`WrapPcmAsWav`, static chunk markers): TTS paths and the TTS worker wrap PCM
   with it instead of hand-rolling a header, and `GetPcmDurationSeconds` covers raw PCM.
+  `EncodeFloatAsWav` is the float-to-PCM16 side of that writer and takes a channel count, so the music
+  path uses it for interleaved stereo at 44.1 kHz; `EncodeMono16kWav` is the same loop with
+  `channels = 1` (see [music](music.md#generator-and-pooling)).
 - Streaming: `WhisperStreamingSession` implements `IStreamingTranscriptionSession` via a
   buffer-and-periodically-re-transcribe approach (no true incremental decode API in Whisper.net).
 

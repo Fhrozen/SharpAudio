@@ -1,30 +1,36 @@
 // wiki: music#worker-process-and-di-wiring
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using SharpAudio.Core.Contracts;
 using SharpAudio.Core.Models;
+using SharpAudio.Core.Options;
 using SharpAudio.Core.Worker;
 using SharpAudio.Worker.Music.Grpc;
 
 namespace SharpAudio.Core.Services;
 
-/// <summary>Routes music requests to the music worker process over gRPC. Only the worker path exists
-/// today: the music engine itself is a separate phase, so there is no in-process implementation to
-/// fall back to.</summary>
+/// <summary>Routes music requests to the music worker process over gRPC. In worker mode this is the whole
+/// path, so the proxy is registered as the router's fallback for engines no in-process handler claims. It
+/// applies the same request clamping the in-process generator applies, so a request resolves to the same
+/// duration/steps/seed whichever route it takes.</summary>
 public sealed class MusicWorkerProxyGenerator : IMusicGenerator, IEngineWarmer<MusicModelDefinition>
 {
     private const string WorkerKey = "music";
 
     private readonly WorkerProcessManager _processManager;
     private readonly WorkerChannelCache _channels;
+    private readonly MusicWorkerOptions _options;
     private readonly ILogger<MusicWorkerProxyGenerator> _logger;
 
     public MusicWorkerProxyGenerator(
         [FromKeyedServices(WorkerKey)] WorkerProcessManager processManager,
         [FromKeyedServices(WorkerKey)] WorkerChannelCache channels,
+        IOptions<MusicWorkerOptions> options,
         ILogger<MusicWorkerProxyGenerator> logger)
     {
         _processManager = processManager;
         _channels = channels;
+        _options = options.Value;
         _logger = logger;
     }
 
@@ -53,9 +59,9 @@ public sealed class MusicWorkerProxyGenerator : IMusicGenerator, IEngineWarmer<M
             ModelPath = Path.Combine(modelDirectory, model.ModelPath),
             Prompt = request.Prompt,
             NegativePrompt = request.NegativePrompt,
-            DurationSeconds = request.DurationSeconds,
-            Steps = request.Steps,
-            Seed = request.Seed
+            DurationSeconds = _options.ResolveDurationSeconds(request.DurationSeconds),
+            Steps = _options.ResolveSteps(request.Steps),
+            Seed = _options.ResolveSeed(request.Seed)
         };
 
         _logger.LogInformation("Sending music request to worker {ModelKey} on port {Port}: prompt_len={PromptLength}, duration={Duration}s",

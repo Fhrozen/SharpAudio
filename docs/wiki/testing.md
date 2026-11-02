@@ -15,6 +15,7 @@ sections:
     - tests/SharpAudio.Api.Tests/ModelCacheTests.cs
     - tests/SharpAudio.Api.Tests/ModelCatalogTests.cs
     - tests/SharpAudio.Api.Tests/ModelWarmupServiceTests.cs
+    - tests/SharpAudio.Api.Tests/MusicGeneratorTests.cs
     - tests/SharpAudio.Api.Tests/MusicModelCatalogTests.cs
     - tests/SharpAudio.Api.Tests/MusicSamplerGoldenTests.cs
     - tests/SharpAudio.Api.Tests/MusicScheduleGoldenTests.cs

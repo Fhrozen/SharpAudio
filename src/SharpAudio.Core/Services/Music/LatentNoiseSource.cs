@@ -9,9 +9,8 @@ namespace SharpAudio.Core.Services.Music;
 /// </summary>
 public interface LatentNoiseSource
 {
-    /// <summary>Fill <paramref name="destination"/> with <paramref name="count"/> values. The engine calls
-    /// this once for the initial latent and once per step, so a test can key its values on the call
-    /// index.</summary>
+    /// <summary>Fill <paramref name="destination"/>. The engine calls this once for the initial latent and
+    /// once per step, so a test can key its values on the call index.</summary>
     void Next(Span<float> destination);
 }
 

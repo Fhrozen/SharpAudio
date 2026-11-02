@@ -5,10 +5,11 @@
 
 ## Current state
 
-- Music is the priority phase (user decision). Last completed music steps: **21** (`MusicModelCatalog`,
-  `musicModels` in `config.json`, license notice in startup output and `docs/MODELS.md`), **20**
-  (`StableAudioEngine`, four graphs, stereo float 44.1 kHz) and **19** (schedule + pingpong sampler +
-  committed golden gate tests) — all awaiting acceptance. Step 19's committed values were superseded by the
+- Music is the priority phase (user decision). Last completed music steps: **22** (`IMusicGenerator`,
+  `IMusicEnginePool`, `MusicGeneratorRouter`, `MusicWorkerOptions` resolvers + `MaxSteps`, stereo WAV writer,
+  in-process DI wiring), **21** (`MusicModelCatalog`, `musicModels` in `config.json`, license notice in startup
+  output and `docs/MODELS.md`), **20** (`StableAudioEngine`, four graphs, stereo float 44.1 kHz) and **19**
+  (schedule + pingpong sampler + committed golden gate tests) — all awaiting acceptance. Step 19's committed values were superseded by the
   schedule decision below and recaptured. RNG is landed as an injectable `LatentNoiseSource`: the golden tests
   feed an integer-formula ramp because numpy's PCG64 is not reproducible in C#, and `SeededGaussian` is the
   production source, tested for determinism only.
@@ -49,8 +50,8 @@
   permission for step 10 with three decisions: change the code default of `AudioDecoderOptions.FallbackMode`
   to **Managed** (the wiki env table already says Managed; the code still says `Ffmpeg` and is not yet
   changed), keep `amr` documented as **ffmpeg-only**, and start with step 10.
-- Test counts are stale throughout this file: the real numbers are **300 unit test cases** (295 before the
-  step 21 catalog tests) and **59 integration cases** (41 pass / 18 skip with the music bundle mounted,
+- Test counts are stale throughout this file: the real numbers are **311 unit test cases** (300 before the
+  step 22 generator tests) and **59 integration cases** (41 pass / 18 skip with the music bundle mounted,
   29 pass / 30 skip without it). The old 119 / 106 / 160 split no longer holds
   (`WikiHeaderCoverageTests` is one theory inside the unit project, not a separate suite).
 - Step 38's log row overstates its coverage: the sniffer dispatch table, registry preference/fallback-mode
@@ -332,6 +333,29 @@
 - Repo: `https://huggingface.co/lsb/stable-audio-3-small-music-onnx`, 16 default asset paths.
 - Verified: build clean, unit 300/300 (5 new catalog tests), integration unchanged (41/18 with bundle, 29/30
   without), wiki check 244 mapped files.
+
+### Step 22 generator/pool (committed 2026-11-02)
+
+- Clamping ownership: the generator owns request policy (task caps from `MusicWorkerOptions`), the engine owns
+  the graph's own range (`number_conditioner` 0-384). Order is task cap first, engine range second, so a
+  duration inside both ranges passes through unchanged.
+- `MusicWorkerOptions` gained `MaxSteps` (default 64) and three pure resolvers: duration (0 -> 30 s default,
+  else min with the 384 s cap), steps (0 -> 0, meaning "leave the bundle default to the engine"), seed (0 ->
+  random, else as-is). `MusicWorkerProxyGenerator` now calls the same resolvers, so the worker route and the
+  in-process route resolve a request identically.
+- The generator trims to the requested duration per channel because the engine returns the whole padded latent
+  (headroom 5 s); upstream does the same with `cut_to_seconds_total` (default True). Trim length is
+  `seconds * sampleRate * channels`, so a 10 s request is 1764000 PCM bytes, not the padded latent.
+- `WavAudioUtils.EncodeFloatAsWav` is the repo's first interleaved float -> PCM16 writer. Bug found: it ended
+  with the mono helper hardcoded to 16 kHz, so a stereo 44.1 kHz WAV reported 1 channel; it must call the RIFF
+  writer with its own `sampleRate`/`channels`. `EncodeMono16kWav` is the same loop with `channels = 1`.
+- `MusicGeneratorRouter` dispatches by `model.Engine` and cannot reach warmup through `IMusicGenerator` (which
+  has no warmup member), so it resolves the handler and casts to `IEngineWarmer<MusicModelDefinition>`.
+- In-process music mode is now wired in `Program.cs` (pool + generator + router + `IdleMonitorService`), so
+  `MusicWorkerOptions.Enabled = false` is a supported configuration; the wiki previously said music was
+  worker-only. Router gets the proxy as its fallback when the worker route is enabled.
+- Verified: build clean, unit 311/311 (11 new generator facts), integration unchanged (29/30 without bundle),
+  wiki check 248 mapped files.
 
 ## Gotchas
 
