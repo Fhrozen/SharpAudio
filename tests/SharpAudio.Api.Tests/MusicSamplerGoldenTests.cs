@@ -7,9 +7,14 @@ namespace SharpAudio.Api.Tests;
 
 /// <summary>
 /// Golden parity for the pure sampler arithmetic, asserted without ONNX. The constants come from
-/// <c>tools/music/spike_golden_values.py</c> in the spike image. Inputs are the deterministic ramp
-/// rather than a seeded RNG, because numpy's PCG64 cannot be reproduced in C# — an integer formula can
-/// be, so the checksums below are reproducible from the C# implementation.
+/// <c>tools/music/spike_recapture.py</c> in the spike image. Inputs are the deterministic ramp rather than
+/// a seeded RNG, because numpy's PCG64 cannot be reproduced in C# — an integer formula can be, so the
+/// checksums below are reproducible from the C# implementation.
+/// <para>
+/// The reference must evaluate the step in float32 throughout, as C# does. Python floats are doubles, so
+/// <c>1.0 - t_next</c> is not the same as C#'s <c>1f - t_next</c>; the values below are the float32 ones
+/// (<c>tools/music/probe_step_float32.py</c> prints both).
+/// </para>
 /// </summary>
 public sealed class MusicSamplerGoldenTests
 {
@@ -36,7 +41,7 @@ public sealed class MusicSamplerGoldenTests
     }
 
     [Fact]
-    public void Pingpong_step_matches_the_reference()
+    public void Pingpong_step_matches_the_reference_in_float32()
     {
         var x = MusicSampler.Ramp(IoChannels * LatentLength);
         var ditOutput = MusicSampler.Ramp(IoChannels * LatentLength, 2);
@@ -45,6 +50,11 @@ public sealed class MusicSamplerGoldenTests
         var stepped = MusicSampler.Step(x, ditOutput, 0.5f, 0.925137f, noise);
 
         Assert.Equal("e9435609ce5c7904", Checksum(stepped));
+
+        // A real schedule point as t_next, to show the arithmetic is float32 at values where double and
+        // float32 disagree on 1 - t_next.
+        var pair = MusicSampler.Step(x, ditOutput, 0.5f, 0.98448f, noise);
+        Assert.Equal("5de8f57cdfa174e1", Checksum(pair));
     }
 
     [Fact]
@@ -70,6 +80,16 @@ public sealed class MusicSamplerGoldenTests
         Assert.True(mask[0]);
         Assert.Equal(Enumerable.Range(1, LatentLength - 1),
                      Enumerable.Range(0, LatentLength).Where(i => !mask[i]));
+    }
+
+    [Fact]
+    public void Padding_mask_marks_exactly_the_valid_positions()
+    {
+        // The engine's real case: 13 valid of 16, which is what the engine goldens use.
+        var mask = MusicSampler.PaddingMask(LatentLength, 13);
+
+        Assert.Equal(13, mask.Count(v => v));
+        Assert.Equal(Enumerable.Range(0, 13), Enumerable.Range(0, LatentLength).Where(i => mask[i]));
     }
 
     [Fact]

@@ -74,6 +74,8 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/PncEngineGoldenTests.cs
   music-golden-tests:
     - tests/SharpAudio.Api.IntegrationTests/MusicEngineGoldenTests.cs
+  engine-golden-test:
+    - tests/SharpAudio.Api.IntegrationTests/StableAudioEngineGoldenTests.cs
   gemma-bpe-tokenizer-golden-test:
     - tests/SharpAudio.Api.IntegrationTests/GemmaBpeTokenizerGoldenTests.cs
   running-tests:
@@ -270,7 +272,18 @@ C# engine depends on against the real DiT graph: `t` is the raw noise fraction (
 it is not a logsnr), and `padding_mask` True means the position is kept. Gated by
 `Support/MusicModelGate.cs` (`MUSIC_MODEL_DIR`, skipped when unset) so the bundle is not committed.
 `MusicScheduleGoldenTests` and `MusicSamplerGoldenTests` assert the same constants for the pure
-arithmetic, which needs no ONNX so they run unconditionally. See [docs/wiki/music.md](music.md).
+arithmetic, which needs no ONNX so they run unconditionally. See [docs/wiki/music.md](music.md#schedule-and-sampler).
+
+## Engine golden test
+
+`tests/SharpAudio.Api.IntegrationTests/StableAudioEngineGoldenTests.cs` asserts the engine stage by stage
+through its own methods at t_lat 16 / valid 13 / seconds 10. Only the three graphs before the decoder are
+asserted by checksum: the decoder has a live `RandomNormalLike` node whose multiplier initializer is
+nonzero, so repeated runs on the same session differ. What is asserted about it is what its randomness
+cannot affect — output length, values inside [-1, 1], and the zeroed padded tail — plus the clamp mapping
+on a deterministic input, which is the same code path the engine uses on real decoder output. The noise
+source is injected as a ramp keyed on the call index, since numpy's PCG64 cannot be reproduced in C#. See
+[docs/wiki/music.md](music.md#engine).
 
 ## Gemma BPE tokenizer golden test
 

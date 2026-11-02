@@ -5,10 +5,12 @@
 
 ## Current state
 
-- Music is the priority phase (user decision). Last completed music steps: **19** (schedule + pingpong
-  sampler + committed golden gate tests) and **18** (Gemma BPE tokenizer + golden tests) — both awaiting
-  acceptance. RNG is not landed yet: the golden tests use an integer-formula ramp instead of a seeded
-  Gaussian, because numpy's PCG64 is not reproducible in C#.
+- Music is the priority phase (user decision). Last completed music steps: **20** (`StableAudioEngine`,
+  four graphs, stereo float 44.1 kHz) and **19** (schedule + pingpong sampler + committed golden gate
+  tests) — both awaiting acceptance. Step 19's committed values were superseded by the schedule decision
+  below and recaptured. RNG is landed as an injectable `LatentNoiseSource`: the golden tests feed an
+  integer-formula ramp because numpy's PCG64 is not reproducible in C#, and `SeededGaussian` is the
+  production source, tested for determinism only.
 - Last completed step outside music: **10** (PnC frontend checkbox, gated engine golden test, wiki pass) —
   awaiting acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding
   the batch to `MaxLength` (see Gotchas).
@@ -265,6 +267,51 @@
   byte-fallback assertion fails. Use `\u0017` when the escape is followed by a hex-digit letter.
 - Verified: build clean, unit 286/286, integration Passed 35 / Failed 0 / Skipped 18 with the bundle
   mounted, wiki check 238 mapped files.
+
+### Step 20 engine (committed 2026-11-02)
+
+- User decisions locked for this step: schedule convention is upstream `sigmoid(-logsnr)` with `steps + 1`
+  points and forced endpoints (so step 19's goldens were recaptured); the padding mask is the real one
+  (effective_len + headroom, clamped to `t_lat`), not all-valid; noise is an injectable source so the
+  golden test feeds the ramp; the engine returns interleaved stereo `float[]` plus sample rate, with WAV
+  encoding left to step 24.
+- `src/SharpAudio.Core/Services/Music/StableAudioEngine.cs` + `MusicBundleConfig.cs` (reads the bundle's
+  `config.json`, ONNX file per graph derived from `graphs[*].manifest`) + `LatentNoiseSource.cs`.
+- Graph contract facts the engine must handle: the text encoder applies **learned padding** inside the
+  graph, so a real attention mask is required and an all-ones mask gives a different tensor (counter-
+  golden `77d7b6313eb5f0ad` vs `5ed91f16fb82ff93`); the decoder has **no Clip node**, so the engine clamps
+  to [-1, 1]; the padded latent tail decodes to garbage, so the engine zeroes it after decoding.
+  `local_add_cond` is the inpaint path and is zeros, shape `(1, 257, t_lat)` — its second dimension is the
+  conditioning sequence length, not the latent length.
+- **The decoder is stochastic by construction**: `node_RandomNormalLike_30` feeds `node_Mul_32` whose other
+  input `val_20` is an initializer with max abs 0.010000 (not zero), and the node is reachable from the
+  graph output. Repeated runs on the same session differ, and fresh sessions agree within a process but
+  differ across processes. So no decoder checksum is assertable; the committed test asserts the three
+  reproducible graphs plus what randomness cannot affect (length 131072, all in [-1, 1], masked tail exactly
+  0) and the clamp mapping on deterministic inputs (`d131d54f2997d3e2` ramp, `f2472cd2017ca63d` constant
+  2.0, `265342a6c2642b30` constant -2.0).
+- Headroom arithmetic: `int(5.0 * 44100 / 4096) = 53`. 10 s -> latent 174, effective 108, valid 161;
+  30 s -> 388/323/376; 384 s -> 4200/4135/4188. `latent - effective` is about 64.6, so the clamp to the
+  latent never fires for a real duration — it is a guard.
+- Rounding: `t` must be the raw float32 cast of the schedule point. Rounding to 6 decimals changes the
+  float32 for points 1-6, so the graph goldens are captured from unrounded values; `MusicScheduleGoldenTests`
+  asserts separately that C#'s `Math.Exp` produces the same float32 as numpy's for the nine points, so a
+  divergence names its own cause. The step must be evaluated in float32 throughout — Python doubles give a
+  different checksum for `1.0 - t_next`.
+- Mask checksum convention: the reference checksums the mask through the same function it uses for tensors
+  (after `astype(float32)`), so the C# test encodes bools as 1.0/0.0, not as bytes.
+- Committed engine goldens at t_lat 16 / valid 13 / seconds 10, prompt "a piano and strings over a slow
+  beat", noise = ramp keyed on call index (call 0 = initial latent): text encoder `5ed91f16fb82ff93`,
+  global_embed `2e6bc9c327011869`, cross_attn_cond `7f74f06515835127`, padding mask `4d0f0fa16a8ea4cb`;
+  per-step dit/x: `3c80a43940f66fef`/`fe01c338fe896612`, `34800bf7d78c9f9c`/`6f746f3411f950bb`,
+  `916542b9022b93bc`/`9fdaf811ed3e1d84`, `c8a16fc0ac97fbeb`/`4752851ad8493168`,
+  `16c36722f1cc3989`/`3951adbe837116bf`, `d78447fdf40838ce`/`0f27889ca8f9e4f5`,
+  `a25aeab81aee8136`/`1c04dce6163f1f27`, `6f71dcc0334aea90`/`4087c2e95b7f33cf`.
+- Timings (container, 12 CPU): session load 0.8 s, text encoder 0.65 s, number conditioner ~0 s, t_lat 16
+  loop 9.3 s + decoder 0.45 s. A full pipeline at t_lat 174 is ~32 s, too slow to commit, so the committed
+  test uses t_lat 16 (~10 s).
+- Verified: build clean, unit 295/295, integration Passed 41 / Failed 0 / Skipped 18 with the bundle
+  mounted and Passed 29 / Skipped 30 without it, wiki check 242 mapped files.
 
 ## Gotchas
 

@@ -9,23 +9,28 @@ namespace SharpAudio.Api.IntegrationTests;
 
 /// <summary>
 /// Golden parity for the two sampler semantics the C# engine depends on, run against the real DiT graph.
-/// Expectations come from <c>tools/music/spike_golden_values.py</c>, which pins the session to one
-/// intra-op thread so reduction order cannot change the bits — without that the checksums are not
-/// reproducible from C#.
+/// Expectations come from <c>tools/music/spike_recapture.py</c>, which pins the session to one intra-op
+/// thread so reduction order cannot change the bits — without that the checksums are not reproducible from
+/// C#.
 /// <para>
-/// <c>t</c> is the raw noise fraction in [0,1], established structurally: the graph feeds it straight
-/// into a sinusoidal time embedding (Unsqueeze, Mul by an exponent table, Cos, Concat with the sine
-/// half), so a logsnr value would have to be converted before it could be used. The two checksums below
-/// prove the readings are distinguishable, so a sampler that passes logsnr directly fails.
+/// <c>t</c> is the raw noise fraction in [0,1], established structurally: the graph feeds it straight into
+/// a sinusoidal time embedding (Unsqueeze, Mul by an exponent table, Cos, Concat with the sine half), so a
+/// logsnr value would have to be converted before it could be used. The two checksums below prove the
+/// readings are distinguishable, so a sampler that passes logsnr directly fails.
+/// </para>
+/// <para>
+/// The schedule has <c>steps + 1</c> points with the endpoints forced exactly, and the test passes the raw
+/// float32 cast of each point. Rounding to 6 decimals changes the float32 for points 1-6, so the goldens
+/// are captured from the unrounded values; <c>MusicScheduleGoldenTests</c> asserts separately that C#'s
+/// <see cref="Math.Exp"/> produces the same float32 as numpy's for these points.
 /// </para>
 /// <para>
 /// <c>padding_mask</c> True means the latent position is valid and kept. The graph output cannot settle
-/// polarity by itself — rotary position embeddings make rows position-dependent even with constant
-/// input — so it was settled by exposing the node that consumes the cast mask: a gated position
-/// contributes exactly zero there, a kept position does not. Here the convention is pinned by
-/// construction: the C# mask builder produces True = valid, so its output must match the all-valid
-/// golden, and a single-valid-position mask must match the single-position golden. An inverted builder
-/// would match the all-masked golden instead.
+/// polarity by itself — rotary position embeddings make rows position-dependent even with constant input —
+/// so it was settled by exposing the node that consumes the cast mask: a gated position contributes exactly
+/// zero there, a kept position does not. Here the convention is pinned by construction: the C# mask builder
+/// produces True = valid, so its output must match the all-valid golden, and a single-valid-position mask
+/// must match the single-position golden. An inverted builder would match the all-masked golden instead.
 /// </para>
 /// </summary>
 public sealed class MusicEngineGoldenTests
@@ -64,14 +69,15 @@ public sealed class MusicEngineGoldenTests
 
         var golden = new (float T, string Checksum)[]
         {
-            (0.956893f, "50b6a063e14c1e46"),
-            (0.925137f, "8b2b211167a99794"),
-            (0.873091f, "c2550db33540ef76"),
-            (0.792959f, "49ce365d3a3a6704"),
-            (0.680733f, "d070cbe21355275c"),
-            (0.542752f, "ee41435b7bb5ba90"),
-            (0.397885f, "ff45977825aff5e6"),
-            (0.268941f, "e750286dda2721ed"),
+            (1.0f, "497ab1ad2977a18e"),
+            (0.9943756f, "d8c4828629e5d999"),
+            (0.98448026f, "10169c84a1ee9784"),
+            (0.95791227f, "f7514db630dad597"),
+            (0.8909032f, "3d40a8bf7aae667c"),
+            (0.74554664f, "10c27db79b86e1ae"),
+            (0.5124974f, "035f20f5231635fd"),
+            (0.273885f, "caadc4bb8fe90729"),
+            (0.0f, "8f374769fb45a668"),
         };
 
         using var session = OpenDiT();
@@ -100,7 +106,7 @@ public sealed class MusicEngineGoldenTests
         var asLogsnr = Run(session, (float)Math.Round(MusicSchedule.TFromLogsnr(0.5), 6), allValid);
 
         Assert.Equal("c6bb5c4466f0791d", raw);
-        Assert.Equal("67d56b2252895201", asLogsnr);
+        Assert.Equal("bbe7d9e10ce79c13", asLogsnr);
         Assert.NotEqual(raw, asLogsnr);
     }
 
@@ -113,6 +119,7 @@ public sealed class MusicEngineGoldenTests
 
         // Built by the engine's own mask builder, so this asserts the convention it uses.
         Assert.Equal("c6bb5c4466f0791d", Run(session, 0.5f, MusicSampler.PaddingMask(LatentLength, LatentLength)));
+        Assert.Equal("1e7dbbf6304a9c9b", Run(session, 0.5f, MusicSampler.PaddingMask(LatentLength, 13)));
         Assert.Equal("c094e8aaa1dd5a5b", Run(session, 0.5f, MusicSampler.PaddingMask(LatentLength, 1)));
         Assert.Equal("a299075d597bd91d", Run(session, 0.5f, MusicSampler.PaddingMask(LatentLength, 0)));
     }

@@ -47,7 +47,7 @@
 | 17 | Music | ORT load spike + IO names | Done (awaiting acceptance) |
 | 18 | Music | Gemma tokenizer | Done (awaiting acceptance) |
 | 19 | Music | Schedule + pingpong sampler + RNG | Done (awaiting acceptance) |
-| 20 | Music | `StableAudioEngine` | Not started |
+| 20 | Music | `StableAudioEngine` (four graphs, stereo float) | Done (awaiting acceptance) |
 | 21 | Music | Catalog/config/model cache | Not started |
 | 22 | Music | `IMusicGenerator` + pooling + router + options | Not started |
 | 23 | Music | `music.proto` + worker service + manager key | Not started |

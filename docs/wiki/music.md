@@ -29,6 +29,10 @@ sections:
     - src/SharpAudio.Core/Services/Music/MusicSampler.cs
   tokenizer:
     - src/SharpAudio.Core/Services/Music/GemmaBpeTokenizer.cs
+  engine:
+    - src/SharpAudio.Core/Services/Music/StableAudioEngine.cs
+    - src/SharpAudio.Core/Services/Music/MusicBundleConfig.cs
+    - src/SharpAudio.Core/Services/Music/LatentNoiseSource.cs
 updated: 2026-11-02
 ---
 
@@ -36,8 +40,8 @@ updated: 2026-11-02
 
 > Linked from [docs/LLM_WIKI.md](../LLM_WIKI.md). Music generation is a task family of its own: its
 > own executable, its own gRPC service, its own port range and its own worker pool. The schedule, the
-> sampler and the tokenizer are implemented; the engine, the endpoint and the worker `Generate` handler
-> are a later phase.
+> sampler, the tokenizer and the engine are implemented; the catalog, the endpoint and the worker
+> `Generate` handler are a later phase.
 
 ## Project layout
 
@@ -100,8 +104,40 @@ because the graph hard-codes them, so the mask covers only the latent positions.
 deterministic integer-formula input the golden tests feed, chosen because numpy's PCG64 cannot be
 reproduced in C#. Golden values live in `tests/SharpAudio.Api.Tests/MusicScheduleGoldenTests.cs`,
 `MusicSamplerGoldenTests.cs` and the gated `MusicEngineGoldenTests.cs`; the reference that produces them
-is `tools/music/spike_golden_values.py`, which pins the session to one intra-op thread — without that
+is `tools/music/spike_recapture.py`, which pins the session to one intra-op thread — without that
 the reduction order changes the bits and the checksums are not reproducible from C#.
+
+The schedule has `steps + 1` points and the endpoints are forced exactly, because the float rounding of
+the shifted curve lands just inside them. `t` is the raw float32 cast of each point, not a 6-decimal
+literal: rounding changes the float32 for points 1-6, so the graph goldens are captured from the
+unrounded values, and `MusicScheduleGoldenTests` asserts separately that C#'s `Math.Exp` produces the
+same float32 as numpy's for those points. `ValidPositions` is the effective length plus 53 positions of
+headroom, clamped to the latent.
+
+## Engine
+
+`StableAudioEngine` wires the four graphs: tokenizer -> text encoder -> number conditioner -> DiT loop ->
+decoder, returning interleaved stereo float at the bundle's sample rate. Three things the graph contract
+forces:
+
+- the text encoder implements learned padding inside the graph, so pad positions get a learned embedding
+  rather than zeros. A real attention mask is required, and an all-ones mask produces a different
+  conditioning tensor;
+- the decoder has no Clip node, so the engine clamps to [-1, 1] itself;
+- the padded latent tail decodes to garbage, so the engine zeroes it after decoding.
+
+`MusicBundleConfig` reads the bundle's `config.json`, taking the ONNX file for each graph from the
+manifest's `model` field rather than hardcoding it. `LatentNoiseSource` is injected so the golden tests
+can feed a deterministic ramp keyed on the call index (call 0 is the initial latent, call k is the noise
+for step k); production uses `SeededGaussian`, which is deterministic for a seed but cannot be parity-
+checked against numpy.
+
+The stages are public because the decoder graph contains a live `RandomNormalLike` node — its multiplier
+initializer is nonzero, so the term is not a no-op — and repeated runs on the same session differ. The
+committed test therefore asserts the three reproducible graphs stage by stage, the clamp/interleave
+mapping on a deterministic input, and only the decoder properties its randomness cannot affect: output
+length, values inside [-1, 1], and the zeroed padded tail. See
+[docs/wiki/testing.md](testing.md#engine-golden-test).
 
 ## Tokenizer
 
