@@ -26,7 +26,7 @@ sections:
     - src/SharpAudio.Core/Worker/WorkerTaskDescriptor.cs
   server-mode-values:
     - src/SharpAudio.Core/Worker/ServerMode.cs
-updated: 2026-10-26
+updated: 2026-11-02
 ---
 
 # SharpAudio Wiki — Worker Core
@@ -107,6 +107,13 @@ and disposal is handled by DI — the proxies no longer implement `IDisposable`.
 engine pool, the `HealthCheck` response and disposal. A gRPC service must inherit its
 generated base class, so this is used by composition — each per-task service holds one and
 implements only the RPC dispatch (`Synthesize`, `Transcribe`, `TranscribeStream`).
+
+A service that runs its engines through a shared pool rather than this base's single-active pool cannot be
+named by `BuildHealthCheck`, so the base takes an optional report-only provider for the active model key.
+It changes nothing about eviction; the music worker uses it because its pipeline runs through
+`IMusicEnginePool` (see [music.md](music.md#worker-handler)). `WorkerHost` gained the matching hook for
+options: a task with its own config section binds it through `configureOptions`, so a worker process and the
+in-process path read the same policy from the same source.
 
 ## Worker task options
 

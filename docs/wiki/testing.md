@@ -19,6 +19,7 @@ sections:
     - tests/SharpAudio.Api.Tests/MusicModelCatalogTests.cs
     - tests/SharpAudio.Api.Tests/MusicSamplerGoldenTests.cs
     - tests/SharpAudio.Api.Tests/MusicScheduleGoldenTests.cs
+    - tests/SharpAudio.Api.Tests/MusicWorkerHandlerTests.cs
     - tests/SharpAudio.Api.Tests/NemotronLanguagesTests.cs
     - tests/SharpAudio.Api.Tests/NemotronVocabularyTests.cs
     - tests/SharpAudio.Api.Tests/PncCollectorTests.cs
@@ -48,6 +49,7 @@ sections:
     - tests/SharpAudio.Api.Tests/WorkerChannelCacheTests.cs
     - tests/SharpAudio.Api.Tests/WorkerHealthProbeTests.cs
     - tests/SharpAudio.Api.Tests/WorkerProcessManagerTests.cs
+    - tests/SharpAudio.Api.Tests/WorkerServiceBaseTests.cs
     - tests/SharpAudio.Api.Tests/WorkerTaskOptionsTests.cs
     - tests/SharpAudio.Api.Tests/SharpAudio.Api.Tests.csproj
   benchmarks:

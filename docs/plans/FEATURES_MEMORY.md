@@ -5,7 +5,8 @@
 
 ## Current state
 
-- Music is the priority phase (user decision). Last completed music steps: **22** (`IMusicGenerator`,
+- Music is the priority phase (user decision). Last completed music steps: **23** (`MusicWorkerHandler` in
+  Core + thin worker service, report-only health-check seam, `configureOptions` hook), **22** (`IMusicGenerator`,
   `IMusicEnginePool`, `MusicGeneratorRouter`, `MusicWorkerOptions` resolvers + `MaxSteps`, stereo WAV writer,
   in-process DI wiring), **21** (`MusicModelCatalog`, `musicModels` in `config.json`, license notice in startup
   output and `docs/MODELS.md`), **20** (`StableAudioEngine`, four graphs, stereo float 44.1 kHz) and **19**
@@ -50,8 +51,8 @@
   permission for step 10 with three decisions: change the code default of `AudioDecoderOptions.FallbackMode`
   to **Managed** (the wiki env table already says Managed; the code still says `Ffmpeg` and is not yet
   changed), keep `amr` documented as **ffmpeg-only**, and start with step 10.
-- Test counts are stale throughout this file: the real numbers are **311 unit test cases** (300 before the
-  step 22 generator tests) and **59 integration cases** (41 pass / 18 skip with the music bundle mounted,
+- Test counts are stale throughout this file: the real numbers are **319 unit test cases** (311 before the
+  step 23 handler tests) and **59 integration cases** (41 pass / 18 skip with the music bundle mounted,
   29 pass / 30 skip without it). The old 119 / 106 / 160 split no longer holds
   (`WikiHeaderCoverageTests` is one theory inside the unit project, not a separate suite).
 - Step 38's log row overstates its coverage: the sniffer dispatch table, registry preference/fallback-mode
@@ -356,6 +357,30 @@
   worker-only. Router gets the proxy as its fallback when the worker route is enabled.
 - Verified: build clean, unit 311/311 (11 new generator facts), integration unchanged (29/30 without bundle),
   wiki check 248 mapped files.
+
+### Step 23 worker handler (committed 2026-11-02)
+
+- `music.proto` needed no change (field numbers are append-only and already covered model identity +
+  generation parameters); the "music" `WorkerProcessManager` key was already registered by step 22's DI wiring.
+  What landed is the handler: `MusicWorkerHandler` in Core (model resolution, request policy, proto mapping)
+  so it is testable with a fake catalog/generator, and `WorkerMusicService` is RPC dispatch plus the idle record.
+- The worker re-applies the same resolvers rather than trusting the proxy: re-resolving an already-resolved
+  value is idempotent, so a worker that receives raw values cannot disagree with the in-process route.
+- Testable shape was decided with the user: handler in Core + thin worker service, unit test only (no gated
+  integration test — a full pipeline run is ~32 s at the real latent length).
+- `WorkerServiceBase.BuildHealthCheck` gained an optional report-only active-model-key provider, because the
+  music handler runs through the shared `IMusicEnginePool` and the base's single-active pool cannot name it.
+  Report-only: it does not change eviction. `WorkerHost` gained `configureOptions` so a task with its own
+  config section binds it from the same source as the API.
+- The music worker `Program.cs` now registers catalog + pool + generator + handler and binds
+  `MusicWorkerOptions`; `MusicWorkerHandlerTests` (5 facts) and `WorkerServiceBaseTests` (3 facts) cover it.
+- Bug found by running the container, not by tests: `MusicGeneratorRouter` was registered only as
+  `IMusicGenerator`, so `IdleMonitorService` (which takes the concrete router) could not resolve it and
+  startup threw "No service for type MusicGeneratorRouter". Both music branches now register the router as
+  itself and alias the interface, matching TTS/ASR, and warmup routes through the router in both.
+- Verified: build clean, unit 319/319 (8 new facts), integration unchanged (29/30 without bundle), wiki check
+  251 mapped files. Container runs verified for `SERVER_MODE=music` in both modes (license notice + idle
+  monitor + listening), and the published music worker performs the `READY:50251` handshake.
 
 ## Gotchas
 

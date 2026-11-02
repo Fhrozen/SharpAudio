@@ -1,5 +1,6 @@
 // wiki: worker-core#worker-bootstrap
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Configuration;
 using SharpAudio.Core.Options;
 using SharpAudio.Core.Services;
 
@@ -16,6 +17,7 @@ public static class WorkerHost
         WorkerArguments arguments,
         string logPrefix,
         Action<IServiceCollection> configureServices,
+        Action<IServiceCollection, IConfiguration>? configureOptions = null,
         CancellationToken cancellationToken = default)
         where TService : class
     {
@@ -30,6 +32,10 @@ public static class WorkerHost
         // Same options source as the API (appsettings section plus environment overrides), so a
         // worker process and the in-process path resolve the same policy.
         builder.Services.AddOptions<VadOptions>().Bind(builder.Configuration.GetSection(VadOptions.SectionName));
+
+        // A task that has its own options section binds it here, so a worker process and the in-process
+        // path read the same policy from the same source.
+        configureOptions?.Invoke(builder.Services, builder.Configuration);
 
         // Idle shutdown goes through the host lifetime rather than Environment.Exit, so requests
         // already in flight are drained before the process ends.

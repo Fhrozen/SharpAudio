@@ -279,9 +279,11 @@ if (mode.Music)
         builder.Services.AddSingleton<MusicWorkerProxyGenerator>();
 
         // The proxy is the router's fallback, so a music model whose engine has no in-process handler
-        // still reaches a worker. Registering the router as the warmer keeps warmup routing like a request.
-        builder.Services.AddSingleton<IMusicGenerator>(sp => new MusicGeneratorRouter(
+        // still reaches a worker. The router is registered as itself so the idle monitor and the warmer
+        // resolve the same instance, and warmup routes exactly like a request.
+        builder.Services.AddSingleton<MusicGeneratorRouter>(sp => new MusicGeneratorRouter(
             new Dictionary<string, IMusicGenerator>(), sp.GetRequiredService<MusicWorkerProxyGenerator>()));
+        builder.Services.AddSingleton<IMusicGenerator>(sp => sp.GetRequiredService<MusicGeneratorRouter>());
         builder.Services.AddSingleton<IEngineWarmer<MusicModelDefinition>>(
             sp => sp.GetRequiredService<MusicGeneratorRouter>());
     }
@@ -291,9 +293,11 @@ if (mode.Music)
         builder.Services.AddSingleton<MusicGenerator>(sp => new MusicGenerator(
             sp.GetRequiredService<IMusicEnginePool>(),
             sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<MusicWorkerOptions>>().Value));
-        builder.Services.AddSingleton<IMusicGenerator>(sp => new MusicGeneratorRouter(
+        builder.Services.AddSingleton<MusicGeneratorRouter>(sp => new MusicGeneratorRouter(
             new Dictionary<string, IMusicGenerator> { [MusicGenerator.StableAudioEngine] = sp.GetRequiredService<MusicGenerator>() }));
-        builder.Services.AddSingleton<IEngineWarmer<MusicModelDefinition>>(sp => sp.GetRequiredService<MusicGenerator>());
+        builder.Services.AddSingleton<IMusicGenerator>(sp => sp.GetRequiredService<MusicGeneratorRouter>());
+        builder.Services.AddSingleton<IEngineWarmer<MusicModelDefinition>>(
+            sp => sp.GetRequiredService<MusicGeneratorRouter>());
         builder.Services.AddHostedService(sp => new IdleMonitorService(
             sp.GetRequiredService<ILogger<IdleMonitorService>>(),
             sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ModelIdleMonitorOptions>>(),

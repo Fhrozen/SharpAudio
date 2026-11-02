@@ -37,6 +37,8 @@ sections:
     - src/SharpAudio.Core/Services/Music/MusicEnginePool.cs
     - src/SharpAudio.Core/Services/Music/MusicGenerator.cs
     - src/SharpAudio.Core/Services/Music/MusicGeneratorRouter.cs
+  worker-handler:
+    - src/SharpAudio.Core/Services/Music/MusicWorkerHandler.cs
   model-catalog:
     - src/SharpAudio.Core/Services/Music/MusicModelCatalog.cs
 updated: 2026-11-02
@@ -46,8 +48,8 @@ updated: 2026-11-02
 
 > Linked from [docs/LLM_WIKI.md](../LLM_WIKI.md). Music generation is a task family of its own: its
 > own executable, its own gRPC service, its own port range and its own worker pool. The schedule, the
-> sampler, the tokenizer, the engine, the model catalog and the generator/pool layer are implemented; the
-> endpoint and the worker `Generate` handler are a later phase.
+> sampler, the tokenizer, the engine, the model catalog, the generator/pool layer and the worker handler
+> are implemented; the endpoint is a later phase.
 
 ## Project layout
 
@@ -65,7 +67,8 @@ bundle directory.
 `src/SharpAudio.Core/Protos/music.proto` defines `service WorkerMusic` with `Generate` and the shared
 `HealthCheck` from `common.proto`. Field numbers are append-only: `GenerateRequest` uses 1–3 for model
 identity and 10–14 for generation parameters (prompt, negative prompt, duration, steps, seed), and
-`GenerateResponse` uses 1–7. The pingpong sampler with 8 steps and no classifier-free guidance is the
+`GenerateResponse` uses 1–7. The proto is the wire shape only; the pipeline behind it is
+[Worker handler](#worker-handler). The pingpong sampler with 8 steps and no classifier-free guidance is the
 default; output is 44.1 kHz stereo.
 
 ## Domain model and abstractions
@@ -77,11 +80,12 @@ as the ASR and TTS definitions.
 
 ## Worker scaffold
 
-`Program.cs` parses the worker arguments with the music port range (50251) and runs `WorkerHost`, and
-`WorkerMusicService` currently implements only `HealthCheck` — generation answers
-`StatusCode.Unimplemented` until the sampler lands. The health check is real because the API needs a
-live pool to route to: worker registration, port allocation and idle shutdown are all exercised by the
-scaffold alone.
+`Program.cs` parses the worker arguments with the music port range (50251), binds
+`MusicWorkerOptions` from the same config source the API uses, registers the catalog, the pool and the
+in-process generator, and runs `WorkerHost`. `WorkerMusicService` is RPC dispatch on top of
+[Worker handler](#worker-handler): it records activity for the idle monitor, calls the handler, and answers
+`HealthCheck`. The service holds no policy of its own, so the worker executable stays thin and the pipeline
+is testable without ONNX.
 
 ## Worker process and DI wiring
 
@@ -95,6 +99,19 @@ resolved by `ResolveDurationSeconds`/`ResolveSteps`/`ResolveSeed`, so both route
 `music` key and calls `Generate` through the cached client with the usual single retry on
 `Unavailable`. It is the router's fallback for engines no in-process handler claims, so worker mode is
 still the whole path for the shipped model; `Enabled = false` now runs the in-process generator instead.
+
+## Worker handler
+
+`MusicWorkerHandler` is the music worker's request pipeline and lives in Core so it can be tested with a
+fake catalog and generator: resolve the model name against the worker's own catalog, apply the same request
+policy the in-process generator applies, run the generator, and map the result onto the proto response.
+Re-resolving a value the proxy already resolved is idempotent, so a worker that receives raw values applies
+the same policy and the two routes cannot disagree.
+
+The handler does not own the engine pool, so `WorkerServiceBase` cannot know which model it is running;
+`BuildHealthCheck` takes an optional report-only provider for exactly that, and the music service passes
+`ActiveModelKey` through it. A provider does not change eviction — it only names the model in the health
+response.
 
 ## Schedule and sampler
 

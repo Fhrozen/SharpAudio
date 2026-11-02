@@ -16,12 +16,19 @@ public sealed class WorkerServiceBase : IDisposable
 {
     private readonly IdleMonitor _idleMonitor;
     private readonly SingleActiveEnginePool _engines;
+    private readonly Func<string?>? _activeModelKeyProvider;
     private bool _disposed;
 
-    public WorkerServiceBase(IdleMonitor idleMonitor)
+    /// <summary>
+    /// <paramref name="activeModelKeyProvider"/> is for a service that runs its engines through a
+    /// shared pool rather than this base's single-active pool, so the health check can still name the
+    /// model in use. Report-only: it does not change eviction.
+    /// </summary>
+    public WorkerServiceBase(IdleMonitor idleMonitor, Func<string?>? activeModelKeyProvider = null)
     {
         _idleMonitor = idleMonitor;
         _engines = new SingleActiveEnginePool();
+        _activeModelKeyProvider = activeModelKeyProvider;
     }
 
     /// <summary>
@@ -45,7 +52,7 @@ public sealed class WorkerServiceBase : IDisposable
         return new HealthCheckResponse
         {
             IsReady = true,
-            ModelLoaded = _engines.LoadedModelKey ?? "none",
+            ModelLoaded = _activeModelKeyProvider?.Invoke() ?? _engines.LoadedModelKey ?? "none",
             IdleSeconds = _idleMonitor.GetIdleDuration().TotalSeconds
         };
     }
