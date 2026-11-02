@@ -15,8 +15,10 @@ sections:
     - tests/SharpAudio.Api.Tests/ModelCacheTests.cs
     - tests/SharpAudio.Api.Tests/ModelCatalogTests.cs
     - tests/SharpAudio.Api.Tests/ModelWarmupServiceTests.cs
+    - tests/SharpAudio.Api.Tests/MusicEndpointTests.cs
     - tests/SharpAudio.Api.Tests/MusicGeneratorTests.cs
     - tests/SharpAudio.Api.Tests/MusicModelCatalogTests.cs
+    - tests/SharpAudio.Api.Tests/MusicResponseEncoderTests.cs
     - tests/SharpAudio.Api.Tests/MusicSamplerGoldenTests.cs
     - tests/SharpAudio.Api.Tests/MusicScheduleGoldenTests.cs
     - tests/SharpAudio.Api.Tests/MusicWorkerHandlerTests.cs
@@ -78,6 +80,8 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/PncEngineGoldenTests.cs
   music-golden-tests:
     - tests/SharpAudio.Api.IntegrationTests/MusicEngineGoldenTests.cs
+  music-endpoint-integration-test:
+    - tests/SharpAudio.Api.IntegrationTests/MusicEndpointIntegrationTests.cs
   engine-golden-test:
     - tests/SharpAudio.Api.IntegrationTests/StableAudioEngineGoldenTests.cs
   gemma-bpe-tokenizer-golden-test:
@@ -126,6 +130,15 @@ updated: 2026-11-02
   network, no host: every ensured model is warmed, engines are skipped when `WarmEngines` is off, a
   model whose ensure failed is never warmed and the pass keeps going, at most `WarmupConcurrency`
   models are prepared at the same time, and cancellation ends the pass without throwing.
+  `MusicResponseEncoderTests` covers the format policy without a binary: WAV is always supported, MP3 only
+  when the injected ffmpeg probe says so, WAV input is handed back unchanged (`Assert.Same`), a format the
+  encoder can never serve is refused even when ffmpeg is present, and the media type matches the container.
+  `MusicEndpointTests` covers the endpoint's boundary rules with stubs so no ONNX is loaded — prompt
+  required, model must exist in the music catalog, format accepted only when the encoder can produce it (so
+  the generator is never invoked for a refusal), the prompt is sanitized before the generator sees it, and
+  `X-Attribution` carries the license notice. Its factory injects `SERVER_MODE` through `UseSetting`, which
+  is the only way to influence a value `Program.cs` reads before `builder.Build()`; `ConfigureAppConfiguration`
+  adds the source too late and the app still sees the environment.
 - `AudioDecoderTests` covers the decode path without ffmpeg, which is what makes the phase-7 gate
   reproducible on a machine that has no ffmpeg on PATH: the sniffer dispatch table (magic bytes win
   over the extension, and a magic block must be read whole before it can match), the mono/16-bit
@@ -288,6 +301,19 @@ cannot affect — output length, values inside [-1, 1], and the zeroed padded ta
 on a deterministic input, which is the same code path the engine uses on real decoder output. The noise
 source is injected as a ramp keyed on the call index, since numpy's PCG64 cannot be reproduced in C#. See
 [docs/wiki/music.md](music.md#engine).
+
+## Music endpoint integration test
+
+`tests/SharpAudio.Api.IntegrationTests/MusicEndpointIntegrationTests.cs` drives `POST /v1/audio/music`
+end to end against the real bundle, so the answer is asserted by shape rather than checksum — the decoder
+graph is stochastic, so two runs of the same prompt differ. What is asserted is what only the full path can
+produce: a stereo 44.1 kHz PCM16 WAV whose data chunk is exactly the requested duration (the generator's
+trim, not the padded latent), the metric headers plus the `X-Attribution` license header, and that a peak
+above the silence floor proves real decoder samples survived. The MP3 case additionally needs ffmpeg, so it
+is gated on `FfmpegTestGate` as well as the bundle. A full run is ~30 s, which is why it is gated by
+`MusicModelGate` rather than part of the default run. The factory pins `SERVER_MODE` and turns off the music
+worker so the request reaches the in-process engine in the container, and stubs the model cache to return the
+bundle directory so nothing is downloaded. See [docs/wiki/music.md](music.md#response-encoding).
 
 ## Gemma BPE tokenizer golden test
 

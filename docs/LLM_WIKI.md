@@ -82,7 +82,7 @@ scaffolding so far: the projects, proto contracts and wiki pages exist, the impl
 | [docs/wiki/pnc.md](wiki/pnc.md) | PnC model (`1-800-BAD-CODE/punctuation_fullstop_truecase_english`), four heads, `ITokenizer` + unigram SentencePiece semantics, golden-test gate |
 | [docs/wiki/frontend.md](wiki/frontend.md) | Vue app structure, `App.vue` state/behavior, component table, types, build/dev, capability discovery |
 | [docs/wiki/worker-core.md](wiki/worker-core.md) | `SharpAudio.Core`: the shared library every task worker exe links against, project layout, shared `common.proto` health contract, worker bootstrap, service base, single-active engine pool, task descriptor, `SERVER_MODE` values, dependency graph |
-| [docs/wiki/music.md](wiki/music.md) | Music generation (Stable Audio): project layout, `music.proto` contract, domain model, worker scaffold, worker process/DI wiring |
+| [docs/wiki/music.md](wiki/music.md) | Music generation (Stable Audio): project layout, `music.proto` contract, domain model, worker scaffold, worker process/DI wiring, schedule/sampler, tokenizer, engine, generator/pooling, worker handler, model catalog, response encoding |
 | [docs/wiki/diarization.md](wiki/diarization.md) | Speaker diarization (Sortformer v2): project layout, `diarization.proto` contract, domain model, worker scaffold, worker process/DI wiring, why it is its own executable |
 | [docs/wiki/docker-packaging.md](wiki/docker-packaging.md) | Multi-stage `Dockerfile`, selectable image targets, known native-library/packaging fixes |
 | [docs/wiki/testing.md](wiki/testing.md) | Unit/integration test layout, opt-in circular TTS→ASR tests, known `ModelCache` race-condition bugfix, latency benchmarks |
@@ -100,9 +100,9 @@ gives the same answer directly.
 | [frontend.md](wiki/frontend.md) | `frontend/` | `app-vue`, `components`, `audio-worklets`, `types`, `build-dev`, `entry-point-and-presets`, `capability-discovery` |
 | [docker-packaging.md](wiki/docker-packaging.md) | `Dockerfile`, `docker/`, root scripts | `image-stages`, `known-fixes`, `build-and-dev-scripts` |
 | [worker-core.md](wiki/worker-core.md) | `src/SharpAudio.Core` | `core-project-layout`, `shared-grpc-contract`, `worker-bootstrap`, `worker-service-base`, `single-active-engine-pool`, `worker-task-descriptor`, `server-mode-values` |
-| [music.md](wiki/music.md) | `src/SharpAudio.Worker.Music`, `Protos/music.proto`, music model/contract/options/service files | `project-layout`, `grpc-contract`, `domain-model-and-abstractions`, `worker-scaffold`, `worker-process-and-di-wiring`, `schedule-and-sampler`, `tokenizer`, `engine`, `generator-and-pooling`, `worker-handler`, `model-catalog` |
+| [music.md](wiki/music.md) | `src/SharpAudio.Worker.Music`, `Protos/music.proto`, music model/contract/options/service files | `project-layout`, `grpc-contract`, `domain-model-and-abstractions`, `worker-scaffold`, `worker-process-and-di-wiring`, `schedule-and-sampler`, `tokenizer`, `engine`, `generator-and-pooling`, `worker-handler`, `model-catalog`, `response-encoding` |
 | [diarization.md](wiki/diarization.md) | `src/SharpAudio.Worker.Diar`, `Protos/diarization.proto`, diarization model/service/options files | `project-layout`, `grpc-contract`, `domain-model-and-abstractions`, `worker-scaffold`, `worker-process-and-di-wiring` |
-| [testing.md](wiki/testing.md) | `tests/` | `unit-tests`, `integration-tests`, `running-tests`, `circular-tts-asr-model-tests`, `pnc-tokenizer-golden-test`, `pnc-engine-golden-test`, `modelcache-concurrent-download-race`, `benchmarks` |
+| [testing.md](wiki/testing.md) | `tests/` | `unit-tests`, `integration-tests`, `running-tests`, `circular-tts-asr-model-tests`, `pnc-tokenizer-golden-test`, `pnc-engine-golden-test`, `music-golden-tests`, `engine-golden-test`, `gemma-bpe-tokenizer-golden-test`, `music-endpoint-integration-test`, `modelcache-concurrent-download-race`, `benchmarks` |
 
 For the ASR feature's phase-by-phase build log (what was done, why, and what's next), see
 [docs/ASR_IMPLEMENTATION_PLAN.md](ASR_IMPLEMENTATION_PLAN.md) (condensed summary + status tracker)

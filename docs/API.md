@@ -308,6 +308,57 @@ Content-Length: <size>
 
 ---
 
+### Generate Music
+
+Generate music from a text prompt. Only present when `SERVER_MODE` enables music (`music` or `all`).
+
+**Request:**
+```http
+POST /v1/audio/music
+Content-Type: application/json
+
+{
+  "model": "stable-audio-3-small-music",
+  "prompt": "a piano and strings over a slow beat",
+  "negative_prompt": "vocals",
+  "duration": 30,
+  "steps": 8,
+  "seed": 1234,
+  "response_format": "wav"
+}
+```
+
+**Parameters:**
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `model` | string | **Yes** | - | Music model ID (`stable-audio-3-small-music`) |
+| `prompt` | string | **Yes** | - | Text prompt. Sanitized at the boundary (control characters stripped, whitespace collapsed) before it reaches the tokenizer |
+| `negative_prompt` | string | No | `""` | Accepted for OpenAI-shape compatibility; classifier-free guidance is disabled in this bundle, so the engine ignores it |
+| `duration` | number | No | `30` | Seconds. Hard cap 384, and the model's own range (`config.json`) clamps it further |
+| `steps` | number | No | bundle default (`8`) | Sampler steps, capped at 64 so a request cannot make the DiT loop run arbitrarily long |
+| `seed` | number | No | random | `0` means unspecified, so a random seed is chosen; a given seed is used as-is so a run can be reproduced |
+| `response_format` | string | No | `wav` | `wav` is always available; `mp3` only when `ffmpeg` is present in the image. An unsupported value is refused **before** generation, not after |
+
+**Response headers:**
+
+| Header | Description |
+|--------|-------------|
+| `X-Processing-Time` | Seconds of inference |
+| `X-Audio-Duration` | Seconds of audio returned (the trim, not the padded latent length) |
+| `X-RTF` | Real-time factor: processing time divided by audio duration |
+| `X-Attribution` | `Powered by Stability AI` — the license attribution, carried on every music response |
+
+**Attribution requirement:** the model is used under the [Stability AI Community License](https://stability.ai/community-license)
+and its text encoder under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms). Both require prominent
+attribution wherever music output is served, so `X-Attribution` is set on every response and the frontend shows
+"Powered by Stability AI". See [docs/MODELS.md](MODELS.md#model-licensing) for the terms.
+
+**Error Response Format:** same `{ error: { code, message } }` shape as the other endpoints — `400` for an empty
+prompt or an unsupported `response_format`, `404` for an unknown model.
+
+---
+
 ### Transcribe Audio (OpenAI Compatible)
 
 Convert speech audio to text. Only present when `SERVER_MODE` enables ASR.
@@ -514,6 +565,15 @@ curl -X POST http://localhost:5768/v1/audio/transcriptions \
   -F model=nemotron-3.5 \
   -F language=en \
   -i
+```
+
+### Generate Music (Stable Audio)
+
+```bash
+curl -X POST http://localhost:5768/v1/audio/music \
+  -H "Content-Type: application/json" \
+  -d '{"model": "stable-audio-3-small-music", "prompt": "a piano and strings over a slow beat", "duration": 10, "steps": 8, "seed": 1234}' \
+  -o music.wav
 ```
 
 ---
@@ -750,7 +810,8 @@ SharpAudio implements a subset of OpenAI's `/v1/audio/speech` endpoint:
 - ➕ Multiple TTS models
 
 **Not Implemented:**
-- ❌ `response_format` other than `wav` (mp3, opus, aac, flac)
+- ❌ `response_format` other than `wav` for speech (mp3, opus, aac, flac). Music is the exception: it serves
+  `mp3` when the image has ffmpeg — see [Generate Music](#generate-music).
 - ❌ Audio streaming (planned)
 
 ### Migration from OpenAI

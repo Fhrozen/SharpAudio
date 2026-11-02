@@ -41,6 +41,8 @@ sections:
     - src/SharpAudio.Core/Services/Music/MusicWorkerHandler.cs
   model-catalog:
     - src/SharpAudio.Core/Services/Music/MusicModelCatalog.cs
+  response-encoding:
+    - src/SharpAudio.Core/Services/Music/MusicResponseEncoder.cs
 updated: 2026-11-02
 ---
 
@@ -48,8 +50,9 @@ updated: 2026-11-02
 
 > Linked from [docs/LLM_WIKI.md](../LLM_WIKI.md). Music generation is a task family of its own: its
 > own executable, its own gRPC service, its own port range and its own worker pool. The schedule, the
-> sampler, the tokenizer, the engine, the model catalog, the generator/pool layer and the worker handler
-> are implemented; the endpoint is a later phase.
+> sampler, the tokenizer, the engine, the model catalog, the generator/pool layer, the worker handler and
+> the response encoder are implemented; the endpoint itself lives in
+> [backend-architecture](backend-architecture.md#request-flow).
 
 ## Project layout
 
@@ -223,3 +226,19 @@ which cannot occur in a prompt, so the committed test asserts only samples where
 encodings are in the gated `GemmaBpeTokenizerGoldenTests.cs`; the reference that produces them is
 `tools/music/spike_tokenizer.py`. No post_processor is applied — the graph's `input_ids` are the padded
 256-token window, and `tokenizer.json` adds no special tokens.
+
+## Response encoding
+
+`MusicResponseEncoder` owns the answer to *which containers music can serve*, because that answer depends on
+the image rather than on the request: WAV is always available, MP3 only when the `ffmpeg` binary is present.
+The endpoint asks the encoder instead of deciding for itself, so an unsupported `response_format` is refused
+before a generation runs rather than after ~30 s of inference. Availability is a `Func<bool>` supplied by the
+caller, so a test can force it without a binary; the default probe is the same `ffmpeg -version` check
+`FfmpegDecoder` uses, held in a `Lazy<bool>` so the subprocess runs once per process.
+
+MP3 encoding shells out to `ffmpeg -i pipe:0 -vn -acodec libmp3lame -f mp3 pipe:1`, draining stdout and
+stderr before stdin so a large response cannot deadlock on a full pipe — the same order `FfmpegDecoder`
+uses for the reverse direction. A nonzero exit or empty output is an `InvalidDataException`, not a silent
+fallback to WAV, because a caller who asked for MP3 must be told the image cannot produce it.
+`ContentTypeFor` maps container to media type (`audio/wav` / `audio/mpeg`) so the endpoint and the encoder
+cannot disagree about what was served.

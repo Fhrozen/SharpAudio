@@ -5,7 +5,8 @@
 
 ## Current state
 
-- Music is the priority phase (user decision). Last completed music steps: **23** (`MusicWorkerHandler` in
+- Music is the priority phase (user decision). Last completed music steps: **24** (`MusicResponseEncoder` +
+  `POST /v1/audio/music` + music merge in `/v1/models`), **23** (`MusicWorkerHandler` in
   Core + thin worker service, report-only health-check seam, `configureOptions` hook), **22** (`IMusicGenerator`,
   `IMusicEnginePool`, `MusicGeneratorRouter`, `MusicWorkerOptions` resolvers + `MaxSteps`, stereo WAV writer,
   in-process DI wiring), **21** (`MusicModelCatalog`, `musicModels` in `config.json`, license notice in startup
@@ -51,9 +52,9 @@
   permission for step 10 with three decisions: change the code default of `AudioDecoderOptions.FallbackMode`
   to **Managed** (the wiki env table already says Managed; the code still says `Ffmpeg` and is not yet
   changed), keep `amr` documented as **ffmpeg-only**, and start with step 10.
-- Test counts are stale throughout this file: the real numbers are **319 unit test cases** (311 before the
-  step 23 handler tests) and **59 integration cases** (41 pass / 18 skip with the music bundle mounted,
-  29 pass / 30 skip without it). The old 119 / 106 / 160 split no longer holds
+- Test counts are stale throughout this file: the real numbers are **330 unit test cases** (319 before the
+  step 24 encoder and endpoint tests) and **62 integration cases** (44 pass / 18 skip with the music bundle
+  mounted, 29 pass / 33 skip without it). The old 119 / 106 / 160 split no longer holds
   (`WikiHeaderCoverageTests` is one theory inside the unit project, not a separate suite).
 - Step 38's log row overstates its coverage: the sniffer dispatch table, registry preference/fallback-mode
   and converter tests exist, but there is **no** corrupt-input `InvalidDataException` test, no NAudio
@@ -381,6 +382,38 @@
 - Verified: build clean, unit 319/319 (8 new facts), integration unchanged (29/30 without bundle), wiki check
   251 mapped files. Container runs verified for `SERVER_MODE=music` in both modes (license notice + idle
   monitor + listening), and the published music worker performs the `READY:50251` handshake.
+
+### Step 24 endpoint (committed 2026-11-02)
+
+- `MusicResponseEncoder` owns the format policy: WAV always, MP3 only when ffmpeg is present. The endpoint
+  asks it rather than deciding for itself, so an unsupported `response_format` is refused **before** a
+  generation runs — a refusal after ~30 s of inference would be the wrong order. Availability is an injected
+  `Func<bool>` so a test can force it without a binary; the default probe is `FfmpegDecoder`'s `ffmpeg -version`
+  check in a `Lazy<bool>`. MP3 shells out to `libmp3lame` with stdout/stderr drained before stdin (same pipe
+  order as the decoder, reversed direction); nonzero exit or empty output is `InvalidDataException`, never a
+  silent fallback to WAV.
+- Validation order at the boundary: prompt required → model in the music catalog → format the encoder can
+  actually produce → sanitize (same rule as TTS, so the tokenizer never sees control characters) → cache →
+  generate → encode. Metrics in headers (`X-Processing-Time`, `X-Audio-Duration`, `X-RTF`) and `X-Attribution`
+  carries the license attribution, because the Community License requires prominent attribution wherever music
+  output is served.
+- `MusicGenerationRequest` is a class, not a record, so `with` is unavailable — the sanitized request is a new
+  instance. `response_format` and `duration` need `[JsonPropertyName]` because the JSON shape differs from the
+  C# name.
+- `SERVER_MODE` is read through `builder.Configuration` rather than the environment, so a test can inject it.
+  The seam that actually works is `WebApplicationFactory.UseSetting`: `ConfigureAppConfiguration` adds the
+  source too late, because `Program.cs` reads the value before `builder.Build()`, and the app still saw
+  `SERVER_MODE=tts`. Environment variables are a configuration source, so the env var still works for real runs.
+- Gated integration test (`MusicEndpointIntegrationTests`, 3 facts): asserts shape rather than checksum, since
+  the decoder graph is stochastic. Stereo 44.1 kHz PCM16, data chunk exactly the requested duration (the trim,
+  not the padded latent), the metric + attribution headers, a peak above the silence floor, and MP3 when ffmpeg
+  is present. Needs `MusicWorkerOptions:Enabled = false` in the factory — otherwise the request routes to a
+  worker executable the test image cannot launch — and a stub cache that returns the bundle directory.
+- Verified: build clean, unit **330/330**, integration **44 pass / 18 skip** with the bundle (29/33 without),
+  wiki check **255** mapped files. `docs/API.md` gained a Generate Music section (parameters, response headers,
+  attribution requirement) and a cURL example; `docs/wiki/music.md` gained `response-encoding`, `testing.md` the
+  three new test files plus a `music-endpoint-integration-test` section, `backend-architecture.md` the endpoint
+  row and the music mention in `/v1/models`.
 
 ## Gotchas
 

@@ -118,7 +118,10 @@ if (!string.IsNullOrWhiteSpace(httpsPort))
 builder.WebHost.UseUrls(urls.ToArray());
 
 // SERVER_MODE: tts (default, preserves pre-ASR behavior) | asr | music | diar | both (tts+asr) | all.
-var serverModeRaw = Environment.GetEnvironmentVariable("SERVER_MODE");
+// Read through configuration rather than the environment directly: the env var still works (the default
+// configuration provider includes environment variables), and a test can inject the mode per factory
+// instead of mutating process-wide env, which other tests read concurrently.
+var serverModeRaw = builder.Configuration["SERVER_MODE"];
 var mode = ServerMode.Parse(serverModeRaw);
 var serverMode = (serverModeRaw ?? "tts").Trim().ToLowerInvariant();
 Console.WriteLine($"[SharpAudio] SERVER_MODE={serverMode} (tts={mode.Tts}, asr={mode.Asr}, music={mode.Music}, diar={mode.Diar})");
@@ -262,6 +265,11 @@ if (mode.Music)
 
     builder.Services.AddSingleton<IMusicModelCatalog, MusicModelCatalog>();
     builder.Services.AddSingleton<IMusicEnginePool, MusicEnginePool>();
+
+    // The encoder is needed in both modes, so it is registered before the branch. It answers "which
+    // formats can music serve" (WAV always, MP3 only when ffmpeg is present), so the endpoint does not
+    // have to guess, and the probe is injectable for tests.
+    builder.Services.AddSingleton(sp => new MusicResponseEncoder(decoderOptions));
 
     Console.WriteLine("[SharpAudio] Music models are used under the Stability AI Community License " +
                       "(https://stability.ai/community-license); the text encoder is subject to the Gemma " +
@@ -428,6 +436,7 @@ app.MapGet("/api/models", (IModelCatalog modelCatalog) =>
 // registered when its task type is enabled for this instance, so the captured value can be null.
 var openAiSpeechTtsCatalog = app.Services.GetService<IModelCatalog>();
 var openAiSpeechAsrCatalog = app.Services.GetService<IAsrModelCatalog>();
+var openAiSpeechMusicCatalog = app.Services.GetService<IMusicModelCatalog>();
 
 app.MapGet("/v1/models", () =>
 {
@@ -455,12 +464,23 @@ app.MapGet("/v1/models", () =>
         }));
     }
 
+    if (openAiSpeechMusicCatalog is not null)
+    {
+        models.AddRange(openAiSpeechMusicCatalog.GetSupportedModels().Select(m => (object)new
+        {
+            id = m.Name,
+            @object = "model",
+            created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            owned_by = "sharp-audio"
+        }));
+    }
+
     return Results.Ok(new { data = models, @object = "list" });
 })
     .WithName("ListModels")
     .WithTags("OpenAI Compatible")
     .WithSummary("List models (OpenAI compatible)")
-    .WithDescription("OpenAI-compatible endpoint for listing available TTS and/or ASR models, depending on SERVER_MODE")
+    .WithDescription("OpenAI-compatible endpoint for listing available TTS, ASR and/or music models, depending on SERVER_MODE")
     .Produces<object>(200);
 
 if (mode.Tts)
@@ -832,6 +852,82 @@ app.MapGet("/v1/audio/transcriptions/stream", async (
         "`{\"type\":\"final\",\"text\":\"...\"}` (the trailing, not-yet-committed segment's text) before " +
         "closing. Works in both in-process and worker mode. Swagger UI cannot exercise WebSocket endpoints " +
         "via \"Try it out\"; this description documents the protocol only.");
+}
+
+if (mode.Music)
+{
+app.MapPost("/v1/audio/music", async (
+    MusicGenerationRequest request,
+    IMusicModelCatalog musicModelCatalog,
+    IModelCache modelCache,
+    IMusicGenerator generator,
+    MusicResponseEncoder encoder,
+    HttpContext httpContext,
+    CancellationToken cancellationToken) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Prompt))
+    {
+        return Results.BadRequest(new ErrorResponse("invalid_request", "Prompt is required."));
+    }
+
+    if (string.IsNullOrWhiteSpace(request.Model) || !musicModelCatalog.TryGetModel(request.Model, out var model))
+    {
+        return Results.NotFound(new ErrorResponse("model_not_found", "The requested model was not found."));
+    }
+
+    // The encoder owns the answer to which formats music can serve, so the endpoint reports what it can
+    // actually do rather than accepting a format it would then fail on.
+    if (!encoder.SupportedFormats.Contains(request.ResponseFormat))
+    {
+        return Results.BadRequest(new ErrorResponse(
+            "invalid_request",
+            $"Unsupported response_format '{request.ResponseFormat}'. Supported: {string.Join(", ", encoder.SupportedFormats.Order())}."));
+    }
+
+    // Same boundary rule as TTS: engines and tokenizers always see clean input.
+    var sanitizedRequest = new MusicGenerationRequest
+    {
+        Model = request.Model,
+        Prompt = TextSanitizer.Sanitize(request.Prompt, null),
+        NegativePrompt = request.NegativePrompt,
+        DurationSeconds = request.DurationSeconds,
+        Steps = request.Steps,
+        Seed = request.Seed,
+        ResponseFormat = request.ResponseFormat
+    };
+
+    if (string.IsNullOrWhiteSpace(sanitizedRequest.Prompt))
+    {
+        return Results.BadRequest(new ErrorResponse("invalid_request", "Prompt contains only unsupported characters."));
+    }
+
+    var modelDirectory = await modelCache.EnsureModelAsync(model!, cancellationToken);
+    var result = await generator.GenerateAsync(model!, modelDirectory, sanitizedRequest, cancellationToken);
+
+    var audioBytes = await encoder.EncodeAsync(result.AudioBytes, request.ResponseFormat, cancellationToken);
+
+    httpContext.Response.Headers["X-Processing-Time"] = result.ProcessingTimeSeconds.ToString("F3");
+    httpContext.Response.Headers["X-Audio-Duration"] = result.AudioDurationSeconds.ToString("F2");
+    httpContext.Response.Headers["X-RTF"] = result.Rtf.ToString("F3");
+    // The Stability AI Community License requires prominent attribution wherever music output is served,
+    // so the machine-readable response carries it alongside the human-visible frontend notice.
+    httpContext.Response.Headers["X-Attribution"] = "Powered by Stability AI";
+
+    return Results.File(audioBytes, MusicResponseEncoder.ContentTypeFor(request.ResponseFormat), fileDownloadName: result.FileName);
+})
+    .WithName("CreateMusic")
+    .WithTags("OpenAI Compatible")
+    .WithSummary("Generate music from a text prompt")
+    .WithDescription("Generates audio from a text prompt using the specified music model. JSON body: prompt (required), model (required, " +
+        "stable-audio-3-small-music), negative_prompt (optional, classifier-free guidance is disabled so it is accepted for " +
+        "OpenAI-shape compatibility and ignored by the engine), duration (optional seconds, default 30, hard cap 384), steps " +
+        "(optional, default is the bundle's own, capped at 64), seed (optional, 0 means random), response_format (optional, " +
+        "`wav` (default); `mp3` only when ffmpeg is available in the image). Responses carry metrics in headers " +
+        "(X-Processing-Time, X-Audio-Duration, X-RTF) and the license attribution in X-Attribution.")
+    .Accepts<MusicGenerationRequest>("application/json")
+    .Produces<byte[]>(200, "audio/wav")
+    .Produces<ErrorResponse>(400)
+    .Produces<ErrorResponse>(404);
 }
 
 app.MapFallbackToFile("/index.html");

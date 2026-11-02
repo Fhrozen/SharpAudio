@@ -51,7 +51,7 @@
 | 21 | Music | Catalog/config/model cache | Done (awaiting acceptance) |
 | 22 | Music | `IMusicGenerator` + pooling + router + options | Done (awaiting acceptance) |
 | 23 | Music | `music.proto` + worker service + manager key | Done (awaiting acceptance) |
-| 24 | Music | `SERVER_MODE` + `POST /v1/audio/music` + encoding | Not started |
+| 24 | Music | `SERVER_MODE` + `POST /v1/audio/music` + encoding | Done (awaiting acceptance) |
 | 25 | Music | Docker targets/env + license notices | Not started |
 | 26 | Music | Frontend panel + attribution | Not started |
 | 27 | Music | Final tests + wiki + wrap-up | Not started |
