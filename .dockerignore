@@ -27,3 +27,7 @@ docker/
 # The ASR integration corpus is a markdown fixture that the test image must contain.
 !tests/SharpAudio.Api.IntegrationTests/TestData/*.md
 
+# The Stability/Gemma license texts are markdown too, but they must ship with the image: the Community
+# License requires a copy of the agreement to travel with the model, not just a link. See Dockerfile.
+!licenses/**/*.md
+

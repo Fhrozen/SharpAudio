@@ -52,9 +52,9 @@
 | 22 | Music | `IMusicGenerator` + pooling + router + options | Done (awaiting acceptance) |
 | 23 | Music | `music.proto` + worker service + manager key | Done (awaiting acceptance) |
 | 24 | Music | `SERVER_MODE` + `POST /v1/audio/music` + encoding | Done (awaiting acceptance) |
-| 25 | Music | Docker targets/env + license notices | Not started |
-| 26 | Music | Frontend panel + attribution | Not started |
-| 27 | Music | Final tests + wiki + wrap-up | Not started |
+| 25 | Music | Docker targets/env + license notices | Done (awaiting acceptance) |
+| 26 | Music | Frontend panel + attribution | Done (awaiting acceptance) |
+| 27 | Music | Final tests + wiki + wrap-up | Done (awaiting acceptance) |
 | 28 | Multilingual PnC | Other tokenizers behind `ITokenizer` (BPE, WordPiece) | Not started |
 | 29 | Multilingual PnC | Per-language label sets + ACRONYM rule | Not started |
 | 30 | Multilingual PnC | Per-model windowing params + punctuation-only branch | Not started |

@@ -267,8 +267,8 @@ if (mode.Music)
     builder.Services.AddSingleton<IMusicEnginePool, MusicEnginePool>();
 
     // The encoder is needed in both modes, so it is registered before the branch. It answers "which
-    // formats can music serve" (WAV always, MP3 only when ffmpeg is present), so the endpoint does not
-    // have to guess, and the probe is injectable for tests.
+    // formats can music serve" (WAV always, MP3 only when the image's ffmpeg has the MP3 encoder), so the
+    // endpoint does not have to guess, and the probe is injectable for tests.
     builder.Services.AddSingleton(sp => new MusicResponseEncoder(decoderOptions));
 
     Console.WriteLine("[SharpAudio] Music models are used under the Stability AI Community License " +
@@ -856,6 +856,22 @@ app.MapGet("/v1/audio/transcriptions/stream", async (
 
 if (mode.Music)
 {
+app.MapGet("/api/music-models", (IMusicModelCatalog musicModelCatalog, MusicResponseEncoder encoder) =>
+{
+    var models = musicModelCatalog.GetSupportedModels().Select(m => new MusicModelDefinitionResponse(
+        m.Name,
+        m.DisplayName,
+        m.Description,
+        [.. encoder.SupportedFormats.Order()]));
+
+    return Results.Ok(models);
+})
+    .WithName("GetMusicModels")
+    .WithTags("Models")
+    .WithSummary("List available music models")
+    .WithDescription("Returns music models and the response formats this instance can actually serve, so the frontend does not offer a format the encoder cannot produce")
+    .Produces<IEnumerable<MusicModelDefinitionResponse>>(200);
+
 app.MapPost("/v1/audio/music", async (
     MusicGenerationRequest request,
     IMusicModelCatalog musicModelCatalog,
@@ -922,7 +938,7 @@ app.MapPost("/v1/audio/music", async (
         "stable-audio-3-small-music), negative_prompt (optional, classifier-free guidance is disabled so it is accepted for " +
         "OpenAI-shape compatibility and ignored by the engine), duration (optional seconds, default 30, hard cap 384), steps " +
         "(optional, default is the bundle's own, capped at 64), seed (optional, 0 means random), response_format (optional, " +
-        "`wav` (default); `mp3` only when ffmpeg is available in the image). Responses carry metrics in headers " +
+        "`wav` (default); `mp3` only when the image's ffmpeg was built with the MP3 encoder). Responses carry metrics in headers " +
         "(X-Processing-Time, X-Audio-Duration, X-RTF) and the license attribution in X-Attribution.")
     .Accepts<MusicGenerationRequest>("application/json")
     .Produces<byte[]>(200, "audio/wav")

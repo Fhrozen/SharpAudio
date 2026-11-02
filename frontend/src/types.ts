@@ -65,9 +65,34 @@ export interface TranscriptionSegment {
   text: string
 }
 
+export interface MusicModel {
+  name: string
+  displayName: string
+  description: string
+  supportedResponseFormats: string[]
+}
+
+export interface MusicRequest {
+  model: string
+  prompt: string
+  negative_prompt?: string
+  duration?: number
+  steps?: number
+  seed?: number
+  response_format: string
+}
+
+export interface MusicMetrics {
+  processingTime: string
+  rtf: string
+  audioDuration: string
+}
+
 export interface ServerInfo {
   ttsEnabled: boolean
   asrEnabled: boolean
+  musicEnabled?: boolean
+  diarEnabled?: boolean
 }
 
 export interface StreamMessage {

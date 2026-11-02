@@ -12,6 +12,7 @@ sections:
     - tests/SharpAudio.Api.Tests/EnginePoolTests.cs
     - tests/SharpAudio.Api.Tests/IdleTrackingAggregateTests.cs
     - tests/SharpAudio.Api.Tests/KokoroMetadataTests.cs
+    - tests/SharpAudio.Api.Tests/LicenseShippingTests.cs
     - tests/SharpAudio.Api.Tests/ModelCacheTests.cs
     - tests/SharpAudio.Api.Tests/ModelCatalogTests.cs
     - tests/SharpAudio.Api.Tests/ModelWarmupServiceTests.cs
@@ -136,9 +137,13 @@ updated: 2026-11-02
   `MusicEndpointTests` covers the endpoint's boundary rules with stubs so no ONNX is loaded — prompt
   required, model must exist in the music catalog, format accepted only when the encoder can produce it (so
   the generator is never invoked for a refusal), the prompt is sanitized before the generator sees it, and
-  `X-Attribution` carries the license notice. Its factory injects `SERVER_MODE` through `UseSetting`, which
+  `X-Attribution` carries the license notice, and `GET /api/music-models` answers JSON with the formats the
+  injected probe reports. Its factory injects `SERVER_MODE` through `UseSetting`, which
   is the only way to influence a value `Program.cs` reads before `builder.Build()`; `ConfigureAppConfiguration`
-  adds the source too late and the app still sees the environment.
+  adds the source too late and the app still sees the environment. The route test is what keeps a music route
+  registered by the music block: a route nested in another task's block is invisible in a music-only
+  deployment, and `MapFallbackToFile` answers it with HTML 200 rather than a 404, so the failure looks like
+  a successful response.
 - `AudioDecoderTests` covers the decode path without ffmpeg, which is what makes the phase-7 gate
   reproducible on a machine that has no ffmpeg on PATH: the sniffer dispatch table (magic bytes win
   over the extension, and a magic block must be read whole before it can match), the mono/16-bit

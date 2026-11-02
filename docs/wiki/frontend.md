@@ -13,6 +13,7 @@ sections:
     - frontend/src/components/LanguageSelector.vue
     - frontend/src/components/LiveTranscription.vue
     - frontend/src/components/ModelSelector.vue
+    - frontend/src/components/MusicResult.vue
     - frontend/src/components/ParameterControls.vue
     - frontend/src/components/SpeakerSelector.vue
     - frontend/src/components/StatusMessage.vue
@@ -29,7 +30,7 @@ sections:
     - frontend/src/main.js
     - frontend/src/env.d.ts
     - frontend/src/preset-texts.ts
-updated: 2026-10-26
+updated: 2026-11-02
 ---
 
 # SharpAudio Wiki — Frontend
@@ -40,18 +41,19 @@ updated: 2026-10-26
 Vue 3 + TypeScript, Composition API, no UI framework/router/state library (deliberately minimal).
 
 ## App.vue
-On mount, fetches `GET /api/server-info` first (`{ ttsEnabled, asrEnabled }`); sets `activeTab` to
-whichever is enabled (defaults to `'tts'` if both, `'asr'` if only ASR). Default local state before
-that fetch resolves is `{ ttsEnabled: false, asrEnabled: false }` plus a `serverInfoLoaded` flag, so
+On mount, fetches `GET /api/server-info` first (`{ ttsEnabled, asrEnabled, musicEnabled, diarEnabled }`);
+sets `activeTab` to whichever is enabled (priority TTS → ASR → music). Default local state before
+that fetch resolves is all-false plus a `serverInfoLoaded` flag, so
 neither panel flashes before the real capabilities are known — a loading placeholder is shown
 instead; if the fetch fails, it falls back to TTS-only (the pre-ASR default). If a server reports
-neither flag (misconfiguration), an error message is shown instead of a blank page. The TTS panel
-is wrapped in `v-if="serverInfo.ttsEnabled"` and the ASR panel in `v-if="serverInfo.asrEnabled"` —
-only the panel(s) the running server actually serves are ever mounted, matching `SERVER_MODE`.
-Then conditionally fetches `GET /api/models` (if `ttsEnabled`) and/or `GET /api/asr-models` (if
-`asrEnabled`). A `.tab-switcher` (two buttons, gold-accent active underline) is rendered only when
-both flags are true; otherwise the single enabled panel shows directly with no tabs. The header
-subtitle is computed from `serverInfo` (TTS-only/ASR-only/both wording).
+no enabled task (misconfiguration), an error message is shown instead of a blank page. Each panel is
+wrapped in `v-if="serverInfo.<task>Enabled"` — only the panel(s) the running server actually serves
+are ever mounted, matching `SERVER_MODE`.
+Then conditionally fetches `GET /api/models` (if `ttsEnabled`), `GET /api/asr-models` (if
+`asrEnabled`) and `GET /api/music-models` (if `musicEnabled`). A `.tab-switcher` (one button per
+enabled task, gold-accent active underline) is rendered only when more than one task is enabled;
+otherwise the single enabled panel shows directly with no tabs. The header
+subtitle is computed from `serverInfo` (TTS-only/ASR-only/music wording).
 
 - **TTS panel** (unchanged since pre-ASR): form state (`model`, `speaker`, `language`, `speed`,
   `input`, `quality`) in a `reactive()`, calls `POST /v1/audio/speech` via plain `fetch()`, reads
@@ -67,6 +69,15 @@ subtitle is computed from `serverInfo` (TTS-only/ASR-only/both wording).
   client itself. `App.vue` additionally keeps an object URL of the uploaded file (`asrAudioUrl`) so the
   result panel can replay it after transcription; object URLs are revoked on replacement and on
   unmount (`revokeObjectUrl`) — previously the TTS blob URL was never revoked.
+- **Music panel**: `musicForm` reactive (`model`, `prompt`, `negativePrompt`, `durationSeconds`, `steps`,
+  `seed`, `responseFormat`); `generateMusic()` `POST`s JSON to `/v1/audio/music` and reads
+  `X-Processing-Time`/`X-RTF`/`X-Audio-Duration` into `musicMetrics` and `X-Attribution` into
+  `musicAttribution` — the attribution string comes from the response header rather than a hardcoded
+  client string, so the license wording stays in one place (the server). The format select is populated
+  from the model's `supportedResponseFormats` as reported by `GET /api/music-models`, never from a
+  client-side list: an image whose ffmpeg build cannot encode MP3 must not offer MP3. `downloadMusic()`
+  uses the same reported format as the file extension. `musicAudioUrl` is an object URL revoked on
+  replacement and on unmount.
 
 ## Components
 | Component | Purpose | Scope |
@@ -79,8 +90,7 @@ subtitle is computed from `serverInfo` (TTS-only/ASR-only/both wording).
 | `AudioPlayer.vue` | Metrics + download shell; playback is delegated to `WaveformPlayer.vue` | TTS |
 | `WaveformPlayer.vue` | wavesurfer.js waveform + transport (see below) | both |
 | `AudioFileInput.vue` | `accept="audio/*"` file picker, `v-model="File \| null"` | ASR |
-| `TranscriptionResult.vue` | Player + copyable text block + metrics row; reuses `AudioPlayer`'s `.audio-result-metrics`/`.metric`/`.metric-value`/`.metric-label` CSS class names for visual consistency (Vue scoped styles don't cascade cross-component); segment list is capped at `max-height: 40vh` with an internal scrollbar and a sticky copy row | ASR |
-| `LiveTranscription.vue` | Mic/tab audio capture (`getUserMedia`/`getDisplayMedia`), `AudioWorkletNode` PCM16 resampling, WebSocket client for `/v1/audio/transcriptions/stream`; text box is capped at `max-height: 40vh` and auto-scrolls to the newest line while the user is stuck to the bottom | ASR |
+| `TranscriptionResult.vue` | Player + copyable text block + metrics row; reuses `AudioPlayer`'s `.audio-result-metrics`/`.metric`/`.metric-value`/`.metric-label` CSS class names for visual consistency (Vue scoped styles don't cascade cross-component); segment list is capped at `max-height: 40vh` with an internal scrollbar and a sticky copy row | ASR || `MusicResult.vue` | Metrics row + player + attribution line; the attribution is rendered because the Community License requires it to stay prominent wherever music output is served | music || `LiveTranscription.vue` | Mic/tab audio capture (`getUserMedia`/`getDisplayMedia`), `AudioWorkletNode` PCM16 resampling, WebSocket client for `/v1/audio/transcriptions/stream`; text box is capped at `max-height: 40vh` and auto-scrolls to the newest line while the user is stuck to the bottom | ASR |
 | `StatusMessage.vue` | Alert banner, one instance per tab | both |
 | `AppHeader.vue` | Title/subtitle | both |
 
@@ -122,7 +132,9 @@ format.
 (`processingTime`, `rtf`, `audioDuration`, `characterCount`), `ServerInfo` (`ttsEnabled`,
 `asrEnabled`), `StreamMessage` (`type: 'partial' | 'segment' | 'final'`, `text`, optional
 `endpoint_final` — true when a segment commit came from trailing silence rather than the
-time/punctuation policy).
+time/punctuation policy), `MusicModel` (`name`, `displayName`, `description`,
+`supportedResponseFormats`), `MusicRequest` (`model`, `prompt`, `negativePrompt`, `durationSeconds`,
+`steps`, `seed`, `responseFormat`), `MusicMetrics` (`processingTime`, `rtf`, `audioDuration`).
 
 ## Build/dev
 `vite.config.js` proxies `/api/*` and `/v1/*` to the backend in dev (WebSocket connections are

@@ -32,6 +32,9 @@ public sealed class MusicModelCatalogTests
         Assert.Contains("onnx/decoder_q4.onnx", relativePaths);
         Assert.Contains("onnx/number_conditioner.onnx", relativePaths);
         Assert.Contains("onnx/dit_q4_chunk_0.data", relativePaths);
+        // Every chunk a graph's initializers reference must be declared: the gate only checks declared
+        // assets, so an omission passes the test and then fails on a real session load.
+        Assert.Contains("onnx/text_encoder_q4_chunk_2.data", relativePaths);
         Assert.DoesNotContain("onnx/dit_q4_chunks.json", relativePaths);
 
         Assert.Contains("config.json", relativePaths);

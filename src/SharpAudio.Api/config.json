@@ -157,6 +157,7 @@
         { "relativePath": "onnx/text_encoder_q4.onnx", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/text_encoder_q4.onnx" },
         { "relativePath": "onnx/text_encoder_q4_chunk_0.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/text_encoder_q4_chunk_0.data" },
         { "relativePath": "onnx/text_encoder_q4_chunk_1.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/text_encoder_q4_chunk_1.data" },
+        { "relativePath": "onnx/text_encoder_q4_chunk_2.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/text_encoder_q4_chunk_2.data" },
         { "relativePath": "onnx/dit_q4.onnx", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/dit_q4.onnx" },
         { "relativePath": "onnx/dit_q4_chunk_0.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/dit_q4_chunk_0.data" },
         { "relativePath": "onnx/dit_q4_chunk_1.data", "url": "https://huggingface.co/lsb/stable-audio-3-small-music-onnx/resolve/main/onnx/dit_q4_chunk_1.data" },

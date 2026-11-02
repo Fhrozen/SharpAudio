@@ -14,18 +14,21 @@ public sealed class MusicResponseEncoder
 {
     private const string WavFormat = "wav";
     private const string Mp3Format = "mp3";
+    private const string Mp3EncoderName = "libmp3lame";
 
     private readonly AudioDecoderOptions _options;
     private readonly Lazy<bool> _ffmpegAvailable;
     private readonly Func<bool> _isAvailable;
 
-    /// <summary><paramref name="isAvailable"/> is the ffmpeg probe. It is a parameter rather than a
-    /// hardcoded check so a test can assert the format policy without the binary; the default is the
-    /// same <c>-version</c> probe the ffmpeg decoder uses, evaluated once per process.</summary>
+    /// <summary><paramref name="isAvailable"/> is the encoder probe. It is a parameter rather than a
+    /// hardcoded check so a test can assert the format policy without the binary; the default is a
+    /// <c>-encoders</c> probe evaluated once per process. It asks for the encoder rather than the binary,
+    /// because the minimal build shipped in the image is LGPL-only and can decode MP3 but not encode it —
+    /// reporting MP3 as available there would promise a format the process then fails on.</summary>
     public MusicResponseEncoder(AudioDecoderOptions options, Func<bool>? isAvailable = null)
     {
         _options = options;
-        _ffmpegAvailable = new Lazy<bool>(CheckFfmpegAvailable);
+        _ffmpegAvailable = new Lazy<bool>(CheckMp3EncoderAvailable);
         _isAvailable = isAvailable ?? (() => _ffmpegAvailable.Value);
     }
 
@@ -106,14 +109,14 @@ public sealed class MusicResponseEncoder
             _ => "application/octet-stream",
         };
 
-    private bool CheckFfmpegAvailable()
+    private bool CheckMp3EncoderAvailable()
     {
         try
         {
             var startInfo = new ProcessStartInfo
             {
                 FileName = _options.FfmpegPath,
-                ArgumentList = { "-version" },
+                ArgumentList = { "-hide_banner", "-encoders" },
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -134,13 +137,22 @@ public sealed class MusicResponseEncoder
                 return false;
             }
 
-            return process.ExitCode == 0 && !stdoutTask.Result.Contains("not found", StringComparison.OrdinalIgnoreCase);
+            // The encoder list is what decides, not the binary: an LGPL-only build lists no MP3 encoder
+            // even though it can decode MP3, so a plain presence check would promise a format the process
+            // then fails on.
+            return process.ExitCode == 0 && HasMp3Encoder(stdoutTask.Result);
         }
         catch (System.ComponentModel.Win32Exception)
         {
             return false;
         }
     }
+
+    /// <summary>Reads an <c>ffmpeg -encoders</c> listing for the MP3 encoder. Split out so the rule is
+    /// assertable without the binary: the minimal build shipped in the image is LGPL-only, so it lists no
+    /// MP3 encoder even though it decodes MP3.</summary>
+    public static bool HasMp3Encoder(string encodersOutput) =>
+        encodersOutput.Contains(Mp3EncoderName, StringComparison.OrdinalIgnoreCase);
 
     private static async Task<byte[]> ReadAllBytesAsync(Stream stream, CancellationToken cancellationToken)
     {

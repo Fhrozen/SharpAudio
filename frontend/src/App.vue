@@ -1,7 +1,7 @@
 <!-- wiki: frontend#app-vue -->
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
-import type { TtsModel, SynthesisRequest, SynthesisMetrics, TextPreset, StatusType, AsrModel, TranscriptionMetrics, TranscriptionSegment, ServerInfo } from './types'
+import type { TtsModel, SynthesisRequest, SynthesisMetrics, TextPreset, StatusType, AsrModel, TranscriptionMetrics, TranscriptionSegment, ServerInfo, MusicModel, MusicRequest, MusicMetrics } from './types'
 import { presetTexts } from './preset-texts'
 
 import AppHeader from './components/AppHeader.vue'
@@ -14,11 +14,12 @@ import AudioPlayer from './components/AudioPlayer.vue'
 import AudioFileInput from './components/AudioFileInput.vue'
 import TranscriptionResult from './components/TranscriptionResult.vue'
 import LiveTranscription from './components/LiveTranscription.vue'
+import MusicResult from './components/MusicResult.vue'
 import StatusMessage from './components/StatusMessage.vue'
 
-const serverInfo = ref<ServerInfo>({ ttsEnabled: false, asrEnabled: false })
+const serverInfo = ref<ServerInfo>({ ttsEnabled: false, asrEnabled: false, musicEnabled: false })
 const serverInfoLoaded = ref(false)
-const activeTab = ref<'tts' | 'asr'>('tts')
+const activeTab = ref<'tts' | 'asr' | 'music'>('tts')
 
 const headerSubtitle = computed(() => {
   if (serverInfo.value.ttsEnabled && serverInfo.value.asrEnabled) {
@@ -26,6 +27,9 @@ const headerSubtitle = computed(() => {
   }
   if (serverInfo.value.asrEnabled) {
     return 'Multi-Model Speech-to-Text System'
+  }
+  if (serverInfo.value.musicEnabled) {
+    return 'Music Generation System'
   }
   return 'Multi-Model Text-to-Speech System'
 })
@@ -82,6 +86,7 @@ const presets = computed<TextPreset[]>(() => {
 
 const speedRange = { min: 0.5, max: 2.0 }
 const minCharCount = 10
+const minMusicPromptLength = 3
 
 const selectedModel = computed(() => 
   models.value.find(m => m.name === form.model)
@@ -143,6 +148,7 @@ function revokeObjectUrl(url: string | null) {
 onBeforeUnmount(() => {
   revokeObjectUrl(audioUrl.value)
   revokeObjectUrl(asrAudioUrl.value)
+  revokeObjectUrl(musicAudioUrl.value)
 })
 
 async function synthesize() {
@@ -291,13 +297,19 @@ async function loadServerInfo() {
       serverInfo.value = await response.json()
     } else {
       // Endpoint unreachable/unrecognized: fall back to TTS-only (the pre-ASR default).
-      serverInfo.value = { ttsEnabled: true, asrEnabled: false }
+      serverInfo.value = { ttsEnabled: true, asrEnabled: false, musicEnabled: false }
     }
   } catch (err) {
-    serverInfo.value = { ttsEnabled: true, asrEnabled: false }
+    serverInfo.value = { ttsEnabled: true, asrEnabled: false, musicEnabled: false }
   }
 
-  activeTab.value = serverInfo.value.ttsEnabled ? 'tts' : 'asr'
+  if (serverInfo.value.ttsEnabled) {
+    activeTab.value = 'tts'
+  } else if (serverInfo.value.asrEnabled) {
+    activeTab.value = 'asr'
+  } else if (serverInfo.value.musicEnabled) {
+    activeTab.value = 'music'
+  }
   serverInfoLoaded.value = true
 }
 
@@ -319,6 +331,140 @@ async function loadAsrModels() {
     updateAsrStatus('error', 'Error', 'Failed to load ASR models')
     asrError.value = (err as Error).message
   }
+}
+
+// --- Music (Stable Audio) ---
+
+const musicModels = ref<MusicModel[]>([])
+const musicForm = reactive({
+  model: '',
+  prompt: '',
+  negativePrompt: '',
+  duration: 30,
+  steps: 8,
+  seed: 0,
+  responseFormat: 'wav'
+})
+const musicAudioUrl = ref<string | null>(null)
+const musicLoading = ref(false)
+const musicError = ref('')
+const musicStatusMessage = ref('')
+const musicStatusTitle = ref('')
+const musicStatusClass = ref<StatusType>('')
+const musicAttribution = ref('Powered by Stability AI')
+
+const musicMetrics = ref<MusicMetrics>({
+  processingTime: '0.00s',
+  rtf: '0.000x',
+  audioDuration: '0.00s'
+})
+
+const selectedMusicModel = computed(() =>
+  musicModels.value.find(m => m.name === musicForm.model)
+)
+
+const canGenerateMusic = computed(() =>
+  musicForm.prompt.trim().length >= minMusicPromptLength && !musicLoading.value
+)
+
+const enabledTaskCount = computed(() =>
+  [serverInfo.value.ttsEnabled, serverInfo.value.asrEnabled, serverInfo.value.musicEnabled]
+    .filter(Boolean).length
+)
+
+function updateMusicStatus(type: StatusType, title: string, message: string) {
+  musicStatusClass.value = type
+  musicStatusTitle.value = title
+  musicStatusMessage.value = message
+}
+
+async function loadMusicModels() {
+  try {
+    const response = await fetch('/api/music-models')
+    if (!response.ok) {
+      throw new Error('Failed to fetch music models')
+    }
+
+    const data = await response.json()
+    musicModels.value = data
+
+    if (data.length > 0) {
+      musicForm.model = data[0].name
+      // The server reports what its encoder can produce, so the format list is never guessed here.
+      musicForm.responseFormat = data[0].supportedResponseFormats[0] ?? 'wav'
+    }
+  } catch (err) {
+    updateMusicStatus('error', 'Error', 'Failed to load music models')
+    musicError.value = (err as Error).message
+  }
+}
+
+async function generateMusic() {
+  if (!canGenerateMusic.value) return
+
+  musicLoading.value = true
+  musicError.value = ''
+  revokeObjectUrl(musicAudioUrl.value)
+  musicAudioUrl.value = null
+
+  updateMusicStatus('loading', 'Generating', 'Generating music...')
+
+  try {
+    const payload: MusicRequest = {
+      model: musicForm.model,
+      prompt: musicForm.prompt,
+      response_format: musicForm.responseFormat
+    }
+    if (musicForm.negativePrompt.trim()) payload.negative_prompt = musicForm.negativePrompt
+    if (musicForm.duration > 0) payload.duration = musicForm.duration
+    if (musicForm.steps > 0) payload.steps = musicForm.steps
+    if (musicForm.seed > 0) payload.seed = musicForm.seed
+
+    const response = await fetch('/v1/audio/music', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+
+    if (!response.ok) {
+      const errorData = await response.json()
+      throw new Error(errorData.message || 'Request failed')
+    }
+
+    musicMetrics.value = {
+      processingTime: `${response.headers.get('X-Processing-Time') || '0.00'}s`,
+      rtf: `${response.headers.get('X-RTF') || '0.000'}x`,
+      audioDuration: `${response.headers.get('X-Audio-Duration') || '0.00'}s`
+    }
+
+    // The server carries the attribution on every music response, so the notice is taken from it
+    // rather than hardcoded to a string that could drift from the license terms.
+    musicAttribution.value = response.headers.get('X-Attribution') || musicAttribution.value
+
+    const blob = await response.blob()
+    musicAudioUrl.value = URL.createObjectURL(blob)
+
+    updateMusicStatus('success', 'Complete', 'Music generated successfully!')
+    setTimeout(() => {
+      musicStatusMessage.value = ''
+    }, 3000)
+  } catch (err) {
+    musicError.value = (err as Error).message
+    updateMusicStatus('error', 'Error', (err as Error).message)
+  } finally {
+    musicLoading.value = false
+  }
+}
+
+function downloadMusic() {
+  if (!musicAudioUrl.value) return
+
+  const a = document.createElement('a')
+  a.href = musicAudioUrl.value
+  a.download = `sharp-audio-${musicForm.model}-${Date.now()}.${musicForm.responseFormat}`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
 }
 
 async function transcribe() {
@@ -397,6 +543,10 @@ onMounted(async () => {
   if (serverInfo.value.asrEnabled) {
     await loadAsrModels()
   }
+
+  if (serverInfo.value.musicEnabled) {
+    await loadMusicModels()
+  }
 })
 </script>
 
@@ -411,13 +561,14 @@ onMounted(async () => {
           <p>Loading server capabilities...</p>
         </div>
 
-        <div v-else-if="!serverInfo.ttsEnabled && !serverInfo.asrEnabled" class="demo-error">
-          The server is not configured to serve TTS or ASR. Check the <code>SERVER_MODE</code>
+        <div v-else-if="!serverInfo.ttsEnabled && !serverInfo.asrEnabled && !serverInfo.musicEnabled" class="demo-error">
+          The server is not configured to serve TTS, ASR or music. Check the <code>SERVER_MODE</code>
           environment variable.
         </div>
 
-        <div v-if="serverInfoLoaded && serverInfo.ttsEnabled && serverInfo.asrEnabled" class="tab-switcher">
+        <div v-if="serverInfoLoaded && enabledTaskCount > 1" class="tab-switcher">
           <button
+            v-if="serverInfo.ttsEnabled"
             class="tab-btn"
             :class="{ active: activeTab === 'tts' }"
             @click="activeTab = 'tts'"
@@ -425,11 +576,20 @@ onMounted(async () => {
             Text to Speech
           </button>
           <button
+            v-if="serverInfo.asrEnabled"
             class="tab-btn"
             :class="{ active: activeTab === 'asr' }"
             @click="activeTab = 'asr'"
           >
             Speech to Text
+          </button>
+          <button
+            v-if="serverInfo.musicEnabled"
+            class="tab-btn"
+            :class="{ active: activeTab === 'music' }"
+            @click="activeTab = 'music'"
+          >
+            Music
           </button>
         </div>
 
@@ -598,6 +758,74 @@ onMounted(async () => {
                 />
               </div>
             </template>
+          </div>
+        </template>
+
+        <template v-if="serverInfo.musicEnabled">
+          <div v-show="activeTab === 'music'" class="tab-panel">
+            <div class="demo-controls">
+              <ModelSelector v-model="musicForm.model" :models="musicModels" />
+
+              <label class="vad-toggle">
+                Prompt
+                <textarea v-model="musicForm.prompt" rows="3" placeholder="a piano and strings over a slow beat"></textarea>
+              </label>
+
+              <label class="min-duration-field">
+                Duration (s)
+                <input type="number" step="1" min="1" max="384" v-model.number="musicForm.duration" />
+              </label>
+
+              <label class="min-duration-field">
+                Steps
+                <input type="number" step="1" min="1" max="64" v-model.number="musicForm.steps" />
+              </label>
+
+              <label class="min-duration-field">
+                Seed (0 = random)
+                <input type="number" step="1" min="0" v-model.number="musicForm.seed" />
+              </label>
+
+              <label class="min-duration-field">
+                Format
+                <select v-model="musicForm.responseFormat">
+                  <option v-for="format in selectedMusicModel?.supportedResponseFormats ?? ['wav']" :key="format" :value="format">
+                    {{ format }}
+                  </option>
+                </select>
+              </label>
+            </div>
+
+            <div class="demo-output-section">
+              <button
+                class="demo-generate-btn"
+                :disabled="!canGenerateMusic"
+                @click="generateMusic"
+              >
+                <span class="icon">🎵</span>
+                <span class="text">{{ musicLoading ? 'Generating...' : 'Generate music' }}</span>
+              </button>
+            </div>
+
+            <div class="demo-results">
+              <MusicResult
+                :audio-url="musicAudioUrl"
+                :metrics="musicMetrics"
+                :loading="musicLoading"
+                :attribution="musicAttribution"
+                @download="downloadMusic"
+              />
+            </div>
+
+            <StatusMessage
+              :message="musicStatusMessage"
+              :title="musicStatusTitle"
+              :type="musicStatusClass"
+            />
+
+            <div v-if="musicError" class="demo-error">
+              {{ musicError }}
+            </div>
           </div>
         </template>
       </div>

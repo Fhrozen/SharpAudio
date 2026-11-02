@@ -310,6 +310,7 @@ See [docs/wiki/asr-engines.md](asr-engines.md) for the ASR-specific env vars
 | `/health` | GET | health check |
 | `/api/server-info` | GET | `{ ttsEnabled, asrEnabled }`, reflects `SERVER_MODE` |
 | `/api/models` | GET | list TTS models w/ languages/speakers/metadata (only if `ttsEnabled`) |
+| `/api/music-models` | GET | list music models with the formats this instance can serve (only if `musicEnabled`); each route is registered by its own task's block, so a music route must not sit inside the ASR block |
 | `/v1/models` | GET | OpenAI-compatible model listing, merges TTS, ASR and music catalogs |
 | `/v1/audio/speech` | POST | OpenAI-compatible TTS synthesis (only if `ttsEnabled`); returns audio
   bytes + metrics in response headers (`X-Processing-Time`, `X-Chars-Per-Second`, `X-RTF`,
@@ -318,8 +319,8 @@ See [docs/wiki/asr-engines.md](asr-engines.md) for the ASR-specific env vars
   `prompt`, `model`, `negative_prompt`, `duration`, `steps`, `seed`, `response_format`. The prompt is
   sanitized at this boundary. Metrics go in headers (`X-Processing-Time`, `X-Audio-Duration`, `X-RTF`) and
   `X-Attribution` carries the license attribution; the container is decided by
-  [MusicResponseEncoder](music.md#response-encoding), so `mp3` is refused before generation when the image
-  has no ffmpeg. |
+  [MusicResponseEncoder](music.md#response-encoding), so `mp3` is refused before generation when the image's
+  ffmpeg has no MP3 encoder — the shipped minimal build is LGPL-only, so it decodes MP3 but cannot encode it. |
 | `/swagger` | GET | interactive API docs |
 
 See [docs/wiki/asr-engines.md](asr-engines.md) for the ASR-specific endpoints

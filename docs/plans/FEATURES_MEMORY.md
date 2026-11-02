@@ -5,7 +5,9 @@
 
 ## Current state
 
-- Music is the priority phase (user decision). Last completed music steps: **24** (`MusicResponseEncoder` +
+- Music is the priority phase (user decision). Last completed music steps: **27** (final tests + wiki +
+  `LLM_WIKI.md` wrap-up), **26** (frontend music panel + attribution + `GET /api/music-models`), **25**
+  (license texts shipped in the image + MP3 encoder gate), **24** (`MusicResponseEncoder` +
   `POST /v1/audio/music` + music merge in `/v1/models`), **23** (`MusicWorkerHandler` in
   Core + thin worker service, report-only health-check seam, `configureOptions` hook), **22** (`IMusicGenerator`,
   `IMusicEnginePool`, `MusicGeneratorRouter`, `MusicWorkerOptions` resolvers + `MaxSteps`, stereo WAV writer,
@@ -52,9 +54,9 @@
   permission for step 10 with three decisions: change the code default of `AudioDecoderOptions.FallbackMode`
   to **Managed** (the wiki env table already says Managed; the code still says `Ffmpeg` and is not yet
   changed), keep `amr` documented as **ffmpeg-only**, and start with step 10.
-- Test counts are stale throughout this file: the real numbers are **330 unit test cases** (319 before the
-  step 24 encoder and endpoint tests) and **62 integration cases** (44 pass / 18 skip with the music bundle
-  mounted, 29 pass / 33 skip without it). The old 119 / 106 / 160 split no longer holds
+- Test counts are stale throughout this file: the real numbers are **334 unit test cases** (330 before the
+  step 26 music-models route test) and **62 integration cases** (44 pass / 18 skip with the music bundle
+  mounted, 29 pass / 33 skip without it). Wiki check covers **258** mapped files. The old 119 / 106 / 160 split no longer holds
   (`WikiHeaderCoverageTests` is one theory inside the unit project, not a separate suite).
 - Step 38's log row overstates its coverage: the sniffer dispatch table, registry preference/fallback-mode
   and converter tests exist, but there is **no** corrupt-input `InvalidDataException` test, no NAudio
@@ -414,6 +416,56 @@
   attribution requirement) and a cURL example; `docs/wiki/music.md` gained `response-encoding`, `testing.md` the
   three new test files plus a `music-endpoint-integration-test` section, `backend-architecture.md` the endpoint
   row and the music mention in `/v1/models`.
+
+### Step 25 license shipping (committed 2026-11-02)
+
+- User decision locked for this step: **MP3 stays unavailable in the shipped image**. The minimal static ffmpeg
+  build is `--disable-gpl`, and `libmp3lame` is GPL, so the image can *decode* MP3 (LGPL) but cannot encode it.
+  The test image has apt ffmpeg with `libmp3lame`/`libshine`, so the MP3 path is still exercised there.
+- Consequence for the probe: it must ask `ffmpeg -encoders` for the encoder, not `ffmpeg -version` for the
+  binary. A binary-presence probe would advertise MP3 on an LGPL-only image and then fail on the request.
+  `HasMp3Encoder(encodersOutput)` is public so the rule is testable without a binary (6 facts in
+  `MusicResponseEncoderTests`).
+- The agreement itself is committed under `licenses/stable-audio/` (`LICENSE.md`, `LICENSE_GEMMA.md`, `NOTICE`)
+  and `COPY`ed into `runtime-music` and `runtime-all`. A link is not enough: the Community License requires a
+  copy of the agreement to travel with the model. `.dockerignore` excludes `**/*.md`, so the build context needed
+  a `!licenses/**/*.md` negation or the `COPY` would have produced an empty directory.
+- Attribution appears in three places: startup output, `docs/MODELS.md`, and `X-Attribution` on every music
+  response (rendered by the frontend). `LicenseShippingTests` (2 facts) asserts the files exist, are non-empty,
+  that the Dockerfile copies them, and that the negation is present.
+- Verified: `docker build --target runtime-music`, license files present in the image, image ffmpeg reports no
+  MP3 encoder, wiki check 256 files, unit 333/333, integration 44/18 with the bundle.
+
+### Step 26 frontend music panel (committed 2026-11-02)
+
+- `MusicResult.vue` (metrics row + `WaveformPlayer` + attribution line) and the music panel in `App.vue`; the
+  tab switcher renders when more than one task is enabled (`enabledTaskCount`), so a music-only server shows the
+  panel with no tabs.
+- The client never guesses formats: `GET /api/music-models` reports `supportedResponseFormats` per model, the
+  select is populated from it, and `downloadMusic()` uses the same value as the file extension. Attribution is
+  read from the `X-Attribution` response header rather than hardcoded, so the license wording lives only on the
+  server.
+- Real bug found by running the app: `POST /v1/audio/music` returned 500 because the worker failed on
+  `text_encoder_q4_chunk_2.data`. The catalog's asset list (`MusicModelCatalog.DefaultPaths`) and `config.json`
+  both omitted the third text-encoder chunk. `MusicModelGate.IsBundleEnabled` only checks *declared* assets, so
+  the gated tests passed while a real session load failed — an assertion was added to `MusicModelCatalogTests`.
+- Second real bug: `GET /api/music-models` was nested inside the `if (mode.Asr)` block, so a music-only server
+  never registered it and `MapFallbackToFile` answered it with HTML 200 instead of a 404. Moved into the music
+  block; `MusicEndpointTests` now asserts the route answers JSON with the formats the injected probe reports.
+- Verified: build clean, unit **334/334**, frontend typecheck + build, wiki check **258** files, and the browser
+  flow end to end (Music tab → prompt → Generate → metrics 30.970s / 10.00s / 3.097x, waveform, download, and the
+  "Powered by Stability AI" line). Format select showed only `wav`, as the image reports.
+
+### Step 27 wrap-up (committed 2026-11-02)
+
+- Music phase is closed: build clean, unit **334/334**, integration **44 pass / 18 skip** with the bundle and
+  **29 pass / 33 skip** without, frontend typecheck + build, wiki check **258** mapped files.
+- Docs pass: `docs/wiki/frontend.md` gained the music panel, `MusicResult.vue` in `sections: components`, and the
+  music types; `docs/wiki/testing.md` gained the route-registration fact and the `MapFallbackToFile` caveat;
+  `docs/wiki/music.md` gained `MusicModelDefinitionResponse.cs` in `domain-model-and-abstractions` (it was
+  unmapped, which the wiki check caught); `docs/LLM_WIKI.md` frontend row mentions the music panel;
+  `docs/wiki/backend-architecture.md` endpoints table gained `/api/music-models` with the note that each route is
+  registered by its own task's block.
 
 ## Gotchas
 

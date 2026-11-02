@@ -338,7 +338,7 @@ Content-Type: application/json
 | `duration` | number | No | `30` | Seconds. Hard cap 384, and the model's own range (`config.json`) clamps it further |
 | `steps` | number | No | bundle default (`8`) | Sampler steps, capped at 64 so a request cannot make the DiT loop run arbitrarily long |
 | `seed` | number | No | random | `0` means unspecified, so a random seed is chosen; a given seed is used as-is so a run can be reproduced |
-| `response_format` | string | No | `wav` | `wav` is always available; `mp3` only when `ffmpeg` is present in the image. An unsupported value is refused **before** generation, not after |
+| `response_format` | string | No | `wav` | `wav` is always available; `mp3` only when the image's ffmpeg was built with the MP3 encoder (the minimal LGPL build in the shipped image is not, so the published image serves `wav`). An unsupported value is refused **before** generation, not after |
 
 **Response headers:**
 

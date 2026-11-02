@@ -190,6 +190,13 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 See [LICENSE](LICENSE) file for details.
 
+The Stable Audio 3 Small Music model is used under the [Stability AI Community License](https://stability.ai/community-license)
+and its text encoder under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms). Both require
+attribution, so **Powered by Stability AI** must stay visible wherever music output is served (frontend notice,
+`X-Attribution` response header, startup output), a copy of the agreement ships in the image at
+`licenses/stable-audio/`, and the `NOTICE` file is retained. See
+[docs/MODELS.md](docs/MODELS.md#model-licensing) for the terms of every model.
+
 ## 🙏 Acknowledgments
 
 - [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) - TTS model

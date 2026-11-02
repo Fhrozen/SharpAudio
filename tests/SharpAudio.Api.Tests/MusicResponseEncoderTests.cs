@@ -3,10 +3,12 @@ using SharpAudio.Core.Options;
 using SharpAudio.Core.Services.Music;
 
 /// <summary>
-/// The music response format policy, asserted with an injected ffmpeg probe so the test does not depend on
-/// the binary being present. The point is that the encoder — not the endpoint — decides which formats music
-/// can serve, so a request for a format the encoder cannot produce is rejected before generation rather than
-/// failing after it.
+/// The music response format policy, asserted with an injected probe so the test does not depend on the
+/// binary being present. The point is that the encoder — not the endpoint — decides which formats music can
+/// serve, so a request for a format the encoder cannot produce is rejected before generation rather than
+/// failing after it. The default probe asks ffmpeg for the MP3 *encoder* rather than for the binary, because
+/// the minimal build shipped in the image is LGPL-only: it decodes MP3 but cannot encode it, so its own
+/// `-encoders` output is what decides whether MP3 is promiseable.
 /// </summary>
 public sealed class MusicResponseEncoderTests
 {
@@ -54,5 +56,26 @@ public sealed class MusicResponseEncoderTests
     {
         Assert.Equal("audio/wav", MusicResponseEncoder.ContentTypeFor("wav"));
         Assert.Equal("audio/mpeg", MusicResponseEncoder.ContentTypeFor("MP3"));
+    }
+
+    [Fact]
+    public void The_probe_reads_the_encoder_list_so_an_LGPL_only_build_does_not_promise_MP3()
+    {
+        // A full apt build lists libmp3lame; the minimal build shipped in the image is LGPL-only and lists
+        // only the MP3 *decoder*, so the probe must not treat the binary's presence as permission to encode.
+        var fullBuild = """
+            A/V codecs:
+              encoders:
+                AV libmp3lame               libmp3lame
+                A mp3                       mp3 (encoder)
+            """;
+        var lgplBuild = """
+            A/V codecs:
+              decoders:
+                A mp3                       mp3 (decoder)
+            """;
+
+        Assert.True(MusicResponseEncoder.HasMp3Encoder(fullBuild));
+        Assert.False(MusicResponseEncoder.HasMp3Encoder(lgplBuild));
     }
 }

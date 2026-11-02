@@ -129,6 +129,27 @@ public sealed class MusicEndpointTests
         Assert.Contains("stable-audio-3-small-music", ids);
     }
 
+    [Fact]
+    public async Task Music_model_listing_is_served_in_music_mode_with_the_formats_the_encoder_can_produce()
+    {
+        await using var app = new ApiFactory();
+        using var client = app.CreateClient();
+
+        // The route has to be registered by the music block itself: a music route nested inside another
+        // task's block is invisible in a music-only deployment, and the SPA fallback answers it with HTML.
+        var response = await client.GetAsync("/api/music-models");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        using var document = await JsonDocument.ParseAsync(stream);
+        var model = document.RootElement.EnumerateArray().Single();
+
+        Assert.Equal("stable-audio-3-small-music", model.GetProperty("name").GetString());
+        var formats = model.GetProperty("supportedResponseFormats").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Equal(["wav"], formats);
+    }
+
     private sealed class ApiFactory : WebApplicationFactory<Program>
     {
         // Injected through configuration rather than the environment, so this factory's mode does not race

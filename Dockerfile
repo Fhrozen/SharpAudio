@@ -154,6 +154,9 @@ ENTRYPOINT ["dotnet", "SharpAudio.Api.dll"]
 # docker build --target runtime-music -t sharp-audio:music .
 FROM runtime-base AS runtime-music
 COPY --from=backend-build --chmod=755 /out/worker-music/ ./worker-music/
+# The Community License requires a copy of the agreement to travel with the model, so the texts are in the
+# image rather than only referenced by a URL. They are also cached as model assets at runtime.
+COPY licenses/stable-audio/ /app/licenses/stable-audio/
 ENV MusicWorkerOptions__ExecutablePath=/app/worker-music/SharpAudio.Worker.Music
 ENV LD_LIBRARY_PATH=/app/runtimes/linux-x64:/app/worker-music/runtimes/linux-x64
 ENV SERVER_MODE=music
@@ -178,6 +181,7 @@ COPY --from=backend-build --chmod=755 /out/worker/ ./worker/
 COPY --from=backend-build --chmod=755 /out/worker-asr/ ./worker-asr/
 COPY --from=backend-build --chmod=755 /out/worker-music/ ./worker-music/
 COPY --from=backend-build --chmod=755 /out/worker-diar/ ./worker-diar/
+COPY licenses/stable-audio/ /app/licenses/stable-audio/
 ENV WorkerOptions__ExecutablePath=/app/worker/SharpAudio.Worker.Tts
 ENV AsrWorkerOptions__ExecutablePath=/app/worker-asr/SharpAudio.Worker.Asr
 ENV MusicWorkerOptions__ExecutablePath=/app/worker-music/SharpAudio.Worker.Music

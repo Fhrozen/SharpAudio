@@ -91,6 +91,13 @@ Decode parity against the apt build was verified format-by-format (mp3/flac/ogg/
 m4a matched), so the `mov` demuxer and the `aac`/`alac` decoders must stay in the component list.
 AMR is deliberately absent: its decoders are GPL and excluded by `--disable-gpl`.
 
+The same `--disable-gpl` decision has a consequence for music that is worth stating: `libmp3lame` is GPL,
+so the shipped binary can *decode* MP3 but cannot *encode* it. `MusicResponseEncoder` answers `mp3` only
+when ffmpeg is present and the encoder is actually built with the lame encoder, so the music image serves
+WAV; MP3 works in `Dockerfile.tests`, which installs apt ffmpeg (that build has `libmp3lame` and `libshine`,
+verified with `-encoders`). Encoding is not added to the minimal build because the LGPL posture is a locked
+decision for this phase.
+
 Two build gotchas recorded during verification: `zlib` needs **both** packages — `zlib-dev` ships the
 `zlib.pc` file `configure` uses to find it, `zlib-static` ships the `libz.a` that
 `--extra-ldflags=-static` links against — and `--disable-autodetect` must stay off, because
@@ -105,6 +112,20 @@ stages.
 transitive dependency of `libespeak-ng1`, so the measured stage sizes do not change); the default
 EggEncoder path needs nothing installed. `Dockerfile.tests` installs both apt `ffmpeg` and
 `libsndfile1` because the decode gate compares the managed decoders against the full ffmpeg build.
+
+### License texts in the image
+
+The Stability AI Community License requires a copy of the agreement to *ship with the model*, not merely be
+linked, so `licenses/stable-audio/` (`LICENSE.md`, `LICENSE_GEMMA.md`, `NOTICE`) is committed and copied into
+`runtime-music` and `runtime-all` at `/app/licenses/stable-audio`. The same three files are also model assets,
+so a warmed cache holds them next to the weights — the committed copies exist because attribution must survive
+an offline or air-gapped run where nothing is downloaded. `.dockerignore` excludes `**/*.md` from the build
+context, so `!licenses/**/*.md` is the negation that makes the COPY possible.
+
+Attribution appears in three places, all required by the terms: the committed texts above, the startup notice
+printed when the music task is registered (see [backend-architecture.md](backend-architecture.md#request-flow)),
+and `X-Attribution: Powered by Stability AI` on every music response plus the frontend notice
+(see [music.md](music.md#response-encoding)).
 
 ### Frontend image
 

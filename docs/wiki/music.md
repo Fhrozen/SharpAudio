@@ -17,6 +17,7 @@ sections:
     - src/SharpAudio.Core/Models/MusicModelDefinition.cs
     - src/SharpAudio.Core/Models/MusicGenerationResult.cs
     - src/SharpAudio.Core/Contracts/MusicGenerationRequest.cs
+    - src/SharpAudio.Core/Contracts/MusicModelDefinitionResponse.cs
     - src/SharpAudio.Core/Services/IMusicGenerator.cs
   worker-scaffold:
     - src/SharpAudio.Worker.Music/Program.cs
@@ -232,9 +233,11 @@ encodings are in the gated `GemmaBpeTokenizerGoldenTests.cs`; the reference that
 `MusicResponseEncoder` owns the answer to *which containers music can serve*, because that answer depends on
 the image rather than on the request: WAV is always available, MP3 only when the `ffmpeg` binary is present.
 The endpoint asks the encoder instead of deciding for itself, so an unsupported `response_format` is refused
-before a generation runs rather than after ~30 s of inference. Availability is a `Func<bool>` supplied by the
-caller, so a test can force it without a binary; the default probe is the same `ffmpeg -version` check
-`FfmpegDecoder` uses, held in a `Lazy<bool>` so the subprocess runs once per process.
+before a generation runs rather than after ~30 s of inference. Availability is a `Func<bool>` supplied by
+the caller, so a test can force it without a binary; the default probe asks `ffmpeg -encoders` for the MP3
+encoder rather than for the binary, held in a `Lazy<bool>` so the subprocess runs once per process. That
+distinction matters: the minimal build shipped in the image is LGPL-only, so it can decode MP3 but not encode
+it, and a `-version` probe would report MP3 as promiseable on an image that then fails on the request.
 
 MP3 encoding shells out to `ffmpeg -i pipe:0 -vn -acodec libmp3lame -f mp3 pipe:1`, draining stdout and
 stderr before stdin so a large response cannot deadlock on a full pipe — the same order `FfmpegDecoder`
