@@ -678,6 +678,8 @@ app.MapPost("/v1/audio/transcriptions", async (
     var useVadRaw = form["use_vad"].ToString();
     var enableVad = string.Equals(useVadRaw, "true", StringComparison.OrdinalIgnoreCase) || useVadRaw == "1";
     var includeSegments = string.Equals(responseFormat, "verbose_json", StringComparison.OrdinalIgnoreCase);
+    var includeWordsRaw = form["include_words"].ToString();
+    var includeWords = string.Equals(includeWordsRaw, "true", StringComparison.OrdinalIgnoreCase) || includeWordsRaw == "1";
     var minSegmentDurationRaw = form["min_segment_duration"].ToString();
     var minSegmentDuration = double.TryParse(minSegmentDurationRaw, out var parsedMinDuration) ? parsedMinDuration : 0.5;
     var vadOnsetRaw = form["vad_onset"].ToString();
@@ -740,6 +742,7 @@ app.MapPost("/v1/audio/transcriptions", async (
         ResponseFormat = string.IsNullOrWhiteSpace(responseFormat) ? "json" : responseFormat,
         EnableVad = enableVad,
         IncludeSegments = includeSegments,
+        IncludeWords = includeWords,
         MinSegmentDurationSeconds = minSegmentDuration,
         VadOnset = vadOnset,
         VadOffset = vadOffset,
@@ -762,7 +765,16 @@ app.MapPost("/v1/audio/transcriptions", async (
             text = result.Text,
             language = result.DetectedLanguage,
             duration = result.AudioDurationSeconds,
-            segments = (result.Segments ?? []).Select(s => new { id = s.Id, start = s.Start, end = s.End, text = s.Text })
+            segments = (result.Segments ?? []).Select(s => new
+            {
+                id = s.Id,
+                start = s.Start,
+                end = s.End,
+                text = s.Text,
+                words = includeWords && s.Words is not null
+                    ? s.Words.Select(w => new { id = w.Id, start = w.Start, end = w.End, text = w.Text, segment_id = w.SegmentId })
+                    : null
+            })
         });
     }
 
@@ -771,7 +783,7 @@ app.MapPost("/v1/audio/transcriptions", async (
     .WithName("CreateTranscription")
     .WithTags("OpenAI Compatible")
     .WithSummary("Transcribe audio to text")
-    .WithDescription("Generates a transcription from the uploaded audio file using the specified ASR model. OpenAI-compatible endpoint. Multipart/form-data fields: file (required, decoded by the managed decoder configured through `AudioDecoderOptions.Library` - WAV, FLAC, MP3, OGG, OPUS, AIFF, AU, CAF, WMA, TTA, WavPack, M4A - with ffmpeg for anything it cannot demux; normalized to PCM16 mono before transcription), model (required), language (optional), response_format (optional, `json` (default) or `verbose_json` - the latter adds a `segments` array of `{ id, start, end, text }` timestamped segments to the response), min_segment_duration (optional, seconds, default 0.5 - segments shorter than this are merged into a neighboring segment rather than dropped), use_vad (optional, `true`/`1` to enable voice-activity-detection - `nemotron-3.5` gates silent chunks and its segments reflect detected speech regions, `whisper-base` transcribes each VAD span separately; optional `vad_onset`/`vad_offset` override the configured hysteresis thresholds). Supports whisper-base (multilingual, auto language detection) and nemotron-3.5 (40 language-locales).")
+    .WithDescription("Generates a transcription from the uploaded audio file using the specified ASR model. OpenAI-compatible endpoint. Multipart/form-data fields: file (required, decoded by the managed decoder configured through `AudioDecoderOptions.Library` - WAV, FLAC, MP3, OGG, OPUS, AIFF, AU, CAF, WMA, TTA, WavPack, M4A - with ffmpeg for anything it cannot demux; normalized to PCM16 mono before transcription), model (required), language (optional), response_format (optional, `json` (default) or `verbose_json` - the latter adds a `segments` array of `{ id, start, end, text }` timestamped segments to the response), include_words (optional, `true`/`1` - with `verbose_json` each segment additionally carries a `words` array of `{ id, start, end, text, segment_id }` word timings), min_segment_duration (optional, seconds, default 0.5 - segments shorter than this are merged into a neighboring segment rather than dropped), use_vad (optional, `true`/`1` to enable voice-activity-detection - `nemotron-3.5` gates silent chunks and its segments reflect detected speech regions, `whisper-base` transcribes each VAD span separately; optional `vad_onset`/`vad_offset` override the configured hysteresis thresholds). Supports whisper-base (multilingual, auto language detection) and nemotron-3.5 (40 language-locales).")
     .Accepts<IFormFile>("multipart/form-data")
     .Produces<object>(200)
     .Produces<ErrorResponse>(400)

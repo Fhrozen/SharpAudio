@@ -1,7 +1,7 @@
 <!-- wiki: frontend#components -->
 <script setup lang="ts">
-import { ref } from 'vue'
-import type { TranscriptionMetrics, TranscriptionSegment } from '../types'
+import { computed, ref } from 'vue'
+import type { TranscriptionMetrics, TranscriptionSegment, TranscriptionWord } from '../types'
 import WaveformPlayer from './WaveformPlayer.vue'
 
 const props = defineProps<{
@@ -13,12 +13,27 @@ const props = defineProps<{
 }>()
 
 const copied = ref(false)
+const currentTime = ref(0)
 
 function formatTimestamp(seconds: number): string {
   const minutes = Math.floor(seconds / 60)
   const remainder = (seconds % 60).toFixed(1)
   return `${minutes}:${remainder.padStart(4, '0')}`
 }
+
+// Words may be null for a segment, so the row falls back to plain text in that case.
+function isWordActive(word: TranscriptionWord): boolean {
+  return word.start <= currentTime.value && currentTime.value < word.end
+}
+
+const activeWordId = computed(() => {
+  for (const segment of props.segments ?? []) {
+    for (const word of segment.words ?? []) {
+      if (isWordActive(word)) return word.id
+    }
+  }
+  return -1
+})
 
 async function copyText() {
   if (!props.text) return
@@ -46,6 +61,7 @@ async function copyText() {
       :loading="loading"
       :segments="segments"
       :show-download="false"
+      @timeupdate="currentTime = $event"
     />
 
     <div class="audio-result-metrics">
@@ -66,7 +82,15 @@ async function copyText() {
     <div v-if="segments && segments.length > 0" class="transcription-segments">
       <div v-for="segment in segments" :key="segment.id" class="transcription-segment-row">
         <span class="segment-timestamp">{{ formatTimestamp(segment.start) }}–{{ formatTimestamp(segment.end) }}</span>
-        <span class="segment-text">{{ segment.text }}</span>
+        <span v-if="segment.words && segment.words.length > 0" class="segment-text segment-words">
+          <span
+            v-for="word in segment.words"
+            :key="word.id"
+            class="word"
+            :class="{ 'word-active': word.id === activeWordId }"
+          >{{ word.text }}</span>
+        </span>
+        <span v-else class="segment-text">{{ segment.text }}</span>
       </div>
       <div class="transcription-text-row">
         <button class="copy-btn" @click="copyText" :title="copied ? 'Copied!' : 'Copy full text'">
@@ -210,5 +234,15 @@ async function copyText() {
   font-family: monospace;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.word {
+  margin-right: 0.35rem;
+  color: #cccccc;
+}
+
+.word-active {
+  color: #fbbf24;
+  font-weight: 600;
 }
 </style>

@@ -383,6 +383,7 @@ min_segment_duration=0.5       (optional)
 | `model` | **Yes** | - | Model ID (`whisper-base`, `nemotron-3.5`) |
 | `language` | No | Auto-detect | ISO language code hint (e.g. `en`, `ja`), or `auto` to explicitly request auto-detection; both models support auto-detection if omitted |
 | `response_format` | No | `json` | `json` returns `{ text }` only. `verbose_json` (OpenAI-compatible name) additionally returns a `segments` array of timestamped segments - see below |
+| `include_words` | No | `false` | `true`/`1`. Only used with `response_format=verbose_json`; each segment then additionally carries a `words` array of word timings. Words are exact for `whisper-base` (per-token alignment) and proportional/approximate for `nemotron-3.5` (no token alignment); a segment with no word timings returns `words: null` |
 | `min_segment_duration` | No | `0.5` | Seconds. Only used with `response_format=verbose_json`. Segments shorter than this are merged into a neighboring segment (never dropped) |
 | `use_vad` | No | `false` | `true`/`1` to enable voice-activity detection (`supportsVad: true` for both models). For `nemotron-3.5` it gates inference on silent chunks; for `whisper-base` the audio is split into speech spans and each span is transcribed on its own, with segment timestamps shifted back onto the whole-audio timeline. With `response_format=verbose_json`, Nemotron's segments reflect the detected speech regions when this is enabled, or one segment spanning the whole clip when it isn't |
 | `vad_onset` | No | `0.5` | Speech probability that opens a span; per-request override of `VadOptions.onset` |
@@ -404,15 +405,29 @@ min_segment_duration=0.5       (optional)
   "language": "en",
   "duration": 3.1,
   "segments": [
-    { "id": 1, "start": 0.0, "end": 1.6, "text": "Hello, this is a test" },
-    { "id": 2, "start": 1.6, "end": 3.1, "text": "of the transcription system." }
+    {
+      "id": 1,
+      "start": 0.0,
+      "end": 1.6,
+      "text": "Hello, this is a test",
+      "words": [
+        { "id": 1, "start": 0.0, "end": 0.3, "text": "Hello", "segment_id": 1 },
+        { "id": 2, "start": 0.3, "end": 0.6, "text": "this", "segment_id": 1 }
+      ]
+    },
+    { "id": 2, "start": 1.6, "end": 3.1, "text": "of the transcription system.", "words": null }
   ]
 }
 ```
 Abbreviated compared to OpenAI's own `verbose_json` shape (only `id`/`start`/`end`/`text` per
 segment - no `tokens`/`avg_logprob`/etc.). Segments are populated in both modes: the worker's gRPC
 response carries them (`include_segments` on the request, `TranscriptionSegmentProto` on the reply),
-so worker mode and in-process mode return the same shape.
+so worker mode and in-process mode return the same shape. Word timings are only returned when
+`include_words=true` (`include_words` on the gRPC request, `TranscriptionWordProto` on the reply);
+`words` is `null` for a segment when the engine produced no word timings for it.
+
+Word ids run across the whole response (not per segment), so they stay stable when segments are
+merged by `min_segment_duration`; `segment_id` points back at the segment the word belongs to.
 
 **Response Headers:**
 ```

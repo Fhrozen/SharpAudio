@@ -38,9 +38,13 @@ public sealed class NemotronAsrTranscriber : IAsrTranscriber, IIdleTracking, IEn
         var segments = request.IncludeSegments
             ? SegmentMerger.MergeShortSegments(rawSegments, request.MinSegmentDurationSeconds)
             : null;
+        var words = request.IncludeWords && segments is not null ? FlatWords(segments) : null;
 
-        return Task.FromResult(new TranscriptionResult(text, detectedLanguage, processingTime, audioDuration, text.Length, segments));
+        return Task.FromResult(new TranscriptionResult(text, detectedLanguage, processingTime, audioDuration, text.Length, segments, words));
     }
+
+    private static IReadOnlyList<TranscriptionWord> FlatWords(IReadOnlyList<TranscriptionSegment> segments) =>
+        segments.SelectMany(segment => segment.Words ?? []).ToList();
 
     public IStreamingTranscriptionSession CreateStreamingSession(AsrModelDefinition model, string modelDirectory, string? language, bool enableVad, bool enableEndpointing, double segmentSeconds)
     {

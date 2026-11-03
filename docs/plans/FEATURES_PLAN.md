@@ -68,10 +68,10 @@
 | 38 | Audio decode | ffmpeg-free unit tests + extended gated theory | Done (awaiting acceptance, coverage gap: corrupt-input and flag-selection tests missing) |
 | 39 | Audio decode | Docs, config, wiki headers | Done (awaiting acceptance) |
 | 40 | Word sync | Gate: does Whisper.net expose per-token timings? | Accepted (YES — see step 40) |
-| 41 | Word sync | `TranscriptionWord` model + engine word timings | In progress |
-| 42 | Word sync | Proto/API `words` + worker mapping + `docs/API.md` | Not started |
-| 43 | Word sync | Frontend karaoke highlight driven by the player clock | Not started |
-| 44 | Word sync | Tests + wiki + wrap-up | Not started |
+| 41 | Word sync | `TranscriptionWord` model + engine word timings | Done (awaiting acceptance) |
+| 42 | Word sync | Proto/API `words` + worker mapping + `docs/API.md` | Done (awaiting acceptance) |
+| 43 | Word sync | Frontend karaoke highlight driven by the player clock | Done (awaiting acceptance) |
+| 44 | Word sync | Tests + wiki + wrap-up | Done (awaiting acceptance) |
 
 ## Step specs
 

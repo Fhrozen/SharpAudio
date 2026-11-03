@@ -30,7 +30,7 @@ sections:
     - frontend/src/main.js
     - frontend/src/env.d.ts
     - frontend/src/preset-texts.ts
-updated: 2026-11-02
+updated: 2026-11-04
 ---
 
 # SharpAudio Wiki — Frontend
@@ -90,7 +90,7 @@ subtitle is computed from `serverInfo` (TTS-only/ASR-only/music wording).
 | `AudioPlayer.vue` | Metrics + download shell; playback is delegated to `WaveformPlayer.vue` | TTS |
 | `WaveformPlayer.vue` | wavesurfer.js waveform + transport (see below) | both |
 | `AudioFileInput.vue` | `accept="audio/*"` file picker, `v-model="File \| null"` | ASR |
-| `TranscriptionResult.vue` | Player + copyable text block + metrics row; reuses `AudioPlayer`'s `.audio-result-metrics`/`.metric`/`.metric-value`/`.metric-label` CSS class names for visual consistency (Vue scoped styles don't cascade cross-component); segment list is capped at `max-height: 40vh` with an internal scrollbar and a sticky copy row | ASR || `MusicResult.vue` | Metrics row + player + attribution line; the attribution is rendered because the Community License requires it to stay prominent wherever music output is served | music || `LiveTranscription.vue` | Mic/tab audio capture (`getUserMedia`/`getDisplayMedia`), `AudioWorkletNode` PCM16 resampling, WebSocket client for `/v1/audio/transcriptions/stream`; text box is capped at `max-height: 40vh` and auto-scrolls to the newest line while the user is stuck to the bottom | ASR |
+| `TranscriptionResult.vue` | Player + copyable text block + metrics row; reuses `AudioPlayer`'s `.audio-result-metrics`/`.metric`/`.metric-value`/`.metric-label` CSS class names for visual consistency (Vue scoped styles don't cascade cross-component); segment list is capped at `max-height: 40vh` with an internal scrollbar and a sticky copy row; each segment renders as word spans when `words` is present and falls back to plain text otherwise | ASR || `MusicResult.vue` | Metrics row + player + attribution line; the attribution is rendered because the Community License requires it to stay prominent wherever music output is served | music || `LiveTranscription.vue` | Mic/tab audio capture (`getUserMedia`/`getDisplayMedia`), `AudioWorkletNode` PCM16 resampling, WebSocket client for `/v1/audio/transcriptions/stream`; text box is capped at `max-height: 40vh` and auto-scrolls to the newest line while the user is stuck to the bottom | ASR |
 | `StatusMessage.vue` | Alert banner, one instance per tab | both |
 | `AppHeader.vue` | Title/subtitle | both |
 
@@ -113,10 +113,17 @@ subtitle is computed from `serverInfo` (TTS-only/ASR-only/music wording).
 - Lifecycle: `create()` on mount, `load(url)`/`empty()` on `audioUrl` change, `destroy()` on unmount.
   `on()` returns an unsubscribe function; listeners cover `ready`, `timeupdate`, `play`, `pause`,
   `finish`, `error`.
-- **Karaoke seam (not implemented)**: the component emits `timeupdate` and accepts `segments`, which is
-  where word-level highlighting will hang off. Word timestamps do not exist in the API yet — see
-  Phase 8 in [docs/plans/FEATURES_PLAN.md](../plans/FEATURES_PLAN.md). Live transcription is excluded
-  (its lines carry client wall-clock timestamps, not audio-relative ones).
+- **Karaoke seam**: the component emits `timeupdate` and accepts `segments`; nothing new was needed in the
+  player itself — `TranscriptionResult.vue` consumes the emitted clock and highlights the active word. Live
+  transcription is excluded (its lines carry client wall-clock timestamps, not audio-relative ones).
+
+### Karaoke word highlighting
+`TranscriptionResult.vue` holds a `currentTime` ref fed by the player's `timeupdate`, an `activeWordId`
+computed from it, and `isWordActive(word)`; a segment renders as `<span class="word">` per word when
+`segment.words` is non-empty, otherwise the plain segment text. The active span is `.word-active`
+(gold `#fbbf24`). Word text is the raw ASR token text — punctuation post-processing never rewrites it (see
+[asr-engines.md](asr-engines.md#word-level-timestamps)) — and `App.vue` sends `include_words=true` whenever
+"Show timestamps" is on.
 
 ## Audio worklets
 
@@ -134,7 +141,10 @@ format.
 `endpoint_final` — true when a segment commit came from trailing silence rather than the
 time/punctuation policy), `MusicModel` (`name`, `displayName`, `description`,
 `supportedResponseFormats`), `MusicRequest` (`model`, `prompt`, `negativePrompt`, `durationSeconds`,
-`steps`, `seed`, `responseFormat`), `MusicMetrics` (`processingTime`, `rtf`, `audioDuration`).
+`steps`, `seed`, `responseFormat`), `MusicMetrics` (`processingTime`, `rtf`, `audioDuration`),
+`TranscriptionWord` (`id`, `start`, `end`, `text`, `segmentId`). `TranscriptionSegment` gained
+`speaker?` and `words?` — `words` is optional and nullable because only engines with per-token alignment
+produce exact timings, so every consumer must handle `null`/empty before rendering word spans.
 
 ## Build/dev
 `vite.config.js` proxies `/api/*` and `/v1/*` to the backend in dev (WebSocket connections are

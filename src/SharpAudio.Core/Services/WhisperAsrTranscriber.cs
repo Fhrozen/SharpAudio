@@ -43,9 +43,13 @@ public sealed class WhisperAsrTranscriber : IAsrTranscriber, IIdleTracking, IEng
         var segments = request.IncludeSegments
             ? SegmentMerger.MergeShortSegments(result.Segments, request.MinSegmentDurationSeconds)
             : null;
+        var words = request.IncludeWords && segments is not null ? FlatWords(segments) : null;
 
-        return new TranscriptionResult(result.Text, result.DetectedLanguage, processingTime, audioDuration, result.Text.Length, segments);
+        return new TranscriptionResult(result.Text, result.DetectedLanguage, processingTime, audioDuration, result.Text.Length, segments, words);
     }
+
+    private static IReadOnlyList<TranscriptionWord> FlatWords(IReadOnlyList<TranscriptionSegment> segments) =>
+        segments.SelectMany(segment => segment.Words ?? []).ToList();
 
     public IStreamingTranscriptionSession CreateStreamingSession(AsrModelDefinition model, string modelDirectory, string? language, double segmentSeconds)
     {

@@ -49,6 +49,8 @@ sections:
     - tests/SharpAudio.Api.Tests/VadWindowStreamTests.cs
     - tests/SharpAudio.Api.Tests/WavAudioUtilsTests.cs
     - tests/SharpAudio.Api.Tests/WikiHeaderCoverageTests.cs
+    - tests/SharpAudio.Api.Tests/WordTimingBuilderTests.cs
+    - tests/SharpAudio.Api.Tests/WordTimingProtoRoundTripTests.cs
     - tests/SharpAudio.Api.Tests/WorkerArgumentParserTests.cs
     - tests/SharpAudio.Api.Tests/WorkerChannelCacheTests.cs
     - tests/SharpAudio.Api.Tests/WorkerHealthProbeTests.cs
@@ -92,7 +94,7 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/GemmaBpeTokenizerGoldenTests.cs
   running-tests:
     - tests/run-tests.sh
-updated: 2026-11-03
+updated: 2026-11-04
 ---
 
 # SharpAudio Wiki — Testing
@@ -158,6 +160,14 @@ updated: 2026-11-03
   and the converter's error mapping. `Library` selection
   itself lives in `Program.cs` and is not unit-tested, and the NAudio output contract needs libsndfile,
   so it is covered only by the gated integration tests.
+- `WordTimingBuilderTests` covers the pure word-grouping policy with hand-written token lists: whitespace
+  grouping keeps the token timings, special/whitespace-only tokens are skipped rather than becoming words,
+  `FromTokens` returns empty when no token carries alignment, and the proportional fallback splits a segment
+  span by character length deterministically (so a fake-token engine and a real one agree). No weights are
+  needed. `WordTimingProtoRoundTripTests` covers the wire contract: segment + word fields survive
+  `ToByteArray`/`ParseFrom`, `include_words` round-trips on the request, and `WordTimingMapping` leaves words
+  empty when the request does not ask for them — the mapping lives in Core precisely so this is testable
+  (worker executables are not referenceable from the test projects).
 - `WikiHeaderCoverageTests` enforces the wiki-header convention described in
   [docs/LLM_WIKI.md](../LLM_WIKI.md): every mapped source file is owned by exactly one wiki file,
   every `sections:` entry points at a real heading, and each file's `// wiki:` header agrees with

@@ -26,7 +26,7 @@ sections:
     - src/SharpAudio.Core/Services/Pnc/PncEnginePool.cs
     - src/SharpAudio.Core/Services/Pnc/PncTextApplier.cs
     - src/SharpAudio.Core/Services/Pnc/PunctuatingTranscriber.cs
-updated: 2026-11-03
+updated: 2026-11-04
 ---
 
 # PnC — punctuation, capitalization and sentence boundaries
@@ -191,7 +191,9 @@ Collector rules, verified against the reference `punctuators` implementation:
   factory.
 - `Services/Pnc/PncTextApplier` is the single place that turns engine sentences back into text:
   it joins sentences with a space for the result text, and punctuates each segment while keeping
-  its `Id`/`Start`/`End`.
+  its `Id`/`Start`/`End`. Word timings are carried through unchanged with `with`, so word text stays
+  the raw ASR token text and never gains punctuation (see
+  [asr-engines.md](asr-engines.md#word-level-timestamps)).
 - In-process mode wraps the transcriber router in `PunctuatingTranscriber`, which runs the ASR
   pass first and then applies PnC when the request asks for it. Worker mode applies PnC in
   `WorkerTranscriptionService` after segment merging, so it is never applied twice; the proxy

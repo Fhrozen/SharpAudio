@@ -76,6 +76,7 @@ public sealed class AsrWorkerProxyTranscriber : IAsrTranscriber, IEngineWarmer<A
             VadOnset = (float)(request.VadOnset ?? _options.Onset),
             VadOffset = (float)(request.VadOffset ?? _options.Offset),
             IncludeSegments = request.IncludeSegments,
+            IncludeWords = request.IncludeWords,
             MinSegmentDurationSeconds = request.MinSegmentDurationSeconds
         };
 
@@ -95,8 +96,18 @@ public sealed class AsrWorkerProxyTranscriber : IAsrTranscriber, IEngineWarmer<A
             cancellationToken);
 
         var segments = response.Segments
-            .Select(segment => new TranscriptionSegment(segment.Id, segment.Start, segment.End, segment.Text))
+            .Select(segment => new TranscriptionSegment(
+                segment.Id,
+                segment.Start,
+                segment.End,
+                segment.Text,
+                segment.Speaker,
+                segment.Words.Count == 0
+                    ? null
+                    : segment.Words.Select(word => new TranscriptionWord(word.Id, word.Start, word.End, word.Text, word.SegmentId)).ToList()))
             .ToList();
+
+        var words = segments.SelectMany(segment => segment.Words ?? []).ToList();
 
         return new TranscriptionResult(
             response.Text,
@@ -104,7 +115,8 @@ public sealed class AsrWorkerProxyTranscriber : IAsrTranscriber, IEngineWarmer<A
             response.ProcessingTimeSeconds,
             response.AudioDurationSeconds,
             response.Text.Length,
-            segments.Count > 0 ? segments : null);
+            segments.Count > 0 ? segments : null,
+            words.Count > 0 ? words : null);
     }
 
     public async Task<IStreamingTranscriptionSession> CreateStreamingSessionAsync(

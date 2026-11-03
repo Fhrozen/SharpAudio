@@ -66,7 +66,12 @@ sections:
   vad-and-timestamp-segments:
     - src/SharpAudio.Core/Services/SegmentMerger.cs
     - src/SharpAudio.Core/Models/TranscriptionSegment.cs
-updated: 2026-11-02
+  word-level-timestamps:
+    - src/SharpAudio.Core/Models/TranscriptionWord.cs
+    - src/SharpAudio.Core/Models/TokenTiming.cs
+    - src/SharpAudio.Core/Services/WordTimingBuilder.cs
+    - src/SharpAudio.Core/Services/WordTimingMapping.cs
+updated: 2026-11-04
 ---
 
 # SharpAudio Wiki — ASR Engines (Whisper + Nemotron)
@@ -482,6 +487,31 @@ meaningful:
 - Frontend: a standalone "Show timestamps" checkbox (independent of the VAD checkbox) + a
   "min segment duration" number input in the offline ASR panel; `TranscriptionResult.vue` renders
   a timestamped row list instead of the flat text block when segments are present.
+
+## Word-level timestamps
+`Models/TranscriptionWord.cs` (`Id`, `Start`, `End`, `Text`, `SegmentId`) hangs off
+`TranscriptionSegment.Words` and `TranscriptionResult.Words` (flat list), requested with the
+`include_words` form field alongside `include_segments`. Words are only exact when the engine exposes
+per-token alignment, so the frontend must handle `words == null`:
+- `Models/TokenTiming.cs` is the engine-neutral shape for one token (`Id`, `Start`, `End`, `Text`) in
+  **seconds**; each engine normalises its own units before handing tokens to the builder.
+- `Services/WordTimingBuilder.cs` — `FromTokens(segmentId, firstId, tokens)` groups tokens into words
+  by leading whitespace on the raw token text, skipping special tokens (`<|0.00|>`, `<|SOT|>`,
+  `<|EOT|>`) and whitespace-only entries; it returns empty when no token carries alignment. Word ids
+  come from the caller's `firstId` running counter, so a caller that renumbers segment ids must
+  renumber word ids too (`SegmentMerger`, `VadSpanTranscriber`).
+- **Whisper**: Whisper.net 1.8.1 exposes `SegmentData.Tokens` (`WhisperToken.Start`/`End` in
+  centiseconds, so word seconds are `Start * 0.01`) and the builder is enabled with
+  `WithTokenTimestamps()`. There is no `whisper_full_get_token_word`-style API, which is why the
+  grouping lives in C#. In the VAD-span path the token ticks are relative to the span, so word times
+  are shifted by `span.Start`.
+- **Nemotron** has no per-token alignment at all, so it gets `Proportional(segmentId, firstId, text,
+  start, end)`: the segment span is split by character length, which is deterministic but approximate.
+- `Services/WordTimingMapping.cs` maps a model segment onto `TranscriptionWordProto` (repeated `words`
+  field, tag 6) and lives in Core so the worker mapping is testable — worker executables cannot be
+  referenced from the test projects (same pattern as `MusicWorkerHandler`).
+- `PncTextApplier` leaves words untouched: punctuation post-processing only rewrites segment text, so
+  word text stays the raw ASR token text (see [pnc.md](pnc.md#wiring)).
 
 ## Known issues and roadmap
 - Segment timestamps work in both modes: worker-mode responses map

@@ -498,6 +498,7 @@ async function transcribe() {
     if (showTimestamps.value) {
       payload.append('response_format', 'verbose_json')
       payload.append('min_segment_duration', String(minSegmentDuration.value))
+      payload.append('include_words', 'true')
     }
 
     const response = await fetch('/v1/audio/transcriptions', {

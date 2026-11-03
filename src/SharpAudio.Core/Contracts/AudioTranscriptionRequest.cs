@@ -12,6 +12,7 @@ public sealed class AudioTranscriptionRequest
     public string ResponseFormat { get; init; } = "json";
     public bool EnableVad { get; init; }
     public bool IncludeSegments { get; init; }
+    public bool IncludeWords { get; init; }
     public double MinSegmentDurationSeconds { get; init; } = 0.5;
     public bool Punctuate { get; init; }
 

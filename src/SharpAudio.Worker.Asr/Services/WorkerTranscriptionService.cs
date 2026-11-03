@@ -71,8 +71,7 @@ public sealed class WorkerTranscriptionService : WorkerTranscription.WorkerTrans
         {
             var engine = _pncPool.GetOrCreateEngine(pncModel!, request.PncModelDirectory);
             text = PncTextApplier.Apply(engine, text);
-            segments = segments.Select(segment => new TranscriptionSegment(
-                segment.Id, segment.Start, segment.End, PncTextApplier.Apply(engine, segment.Text))).ToList();
+            segments = segments.Select(segment => segment with { Text = PncTextApplier.Apply(engine, segment.Text) }).ToList();
         }
 
         var processingTime = (DateTime.UtcNow - startTime).TotalSeconds;
@@ -90,13 +89,7 @@ public sealed class WorkerTranscriptionService : WorkerTranscription.WorkerTrans
 
         foreach (var segment in segments)
         {
-            response.Segments.Add(new TranscriptionSegmentProto
-            {
-                Id = segment.Id,
-                Start = segment.Start,
-                End = segment.End,
-                Text = segment.Text
-            });
+            response.Segments.Add(WordTimingMapping.ToSegmentProto(segment, request.IncludeWords));
         }
 
         return response;

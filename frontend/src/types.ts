@@ -58,11 +58,21 @@ export interface TranscriptionMetrics {
   characterCount: string
 }
 
+export interface TranscriptionWord {
+  id: number
+  start: number
+  end: number
+  text: string
+  segmentId: number
+}
+
 export interface TranscriptionSegment {
   id: number
   start: number
   end: number
   text: string
+  speaker?: number
+  words?: TranscriptionWord[] | null
 }
 
 export interface MusicModel {

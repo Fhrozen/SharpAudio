@@ -1,4 +1,4 @@
-// wiki: asr-engines#vad-and-timestamp-segments
+// wiki: asr-engines#word-level-timestamps
 namespace SharpAudio.Core.Models;
 
 /// <summary>One word with its own timestamp (seconds from the start of the clip). Word timings are

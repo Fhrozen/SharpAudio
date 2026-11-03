@@ -38,11 +38,12 @@ message TranscribeRequest {
   float vad_offset = 22;
   bool include_segments = 23;
   double min_segment_duration_seconds = 24;
+  bool include_words = 25;
 
   // Punctuation / capitalisation post-processing applied after transcription
-  bool punctuate = 25;
-  string pnc_model_name = 26;
-  string pnc_model_directory = 27;
+  bool punctuate = 26;
+  string pnc_model_name = 27;
+  string pnc_model_directory = 28;
 }
 
 // Response message for transcription
@@ -62,6 +63,17 @@ message TranscriptionSegmentProto {
   string text = 4;
   // Speaker index from diarization; 0 when diarization was not requested.
   int32 speaker = 5;
+  // Word timings; empty when the request did not ask for them.
+  repeated TranscriptionWordProto words = 6;
+}
+
+// One word with its own timestamp, in seconds from the start of the clip
+message TranscriptionWordProto {
+  int32 id = 1;
+  double start = 2;
+  double end = 3;
+  string text = 4;
+  int32 segment_id = 5;
 }
 
 // One message in a TranscribeStream call - the first message on a call must set `config`; every

@@ -1,5 +1,6 @@
 // wiki: asr-engines#word-level-timestamps
 using System.Text;
+using System.Text.RegularExpressions;
 using SharpAudio.Core.Models;
 
 namespace SharpAudio.Core.Services;
@@ -7,7 +8,7 @@ namespace SharpAudio.Core.Services;
 /// <summary>Builds word timings for one segment. Tokens that carry real alignment are grouped into
 /// words by whitespace; an engine without per-token alignment gets a proportional-by-character
 /// fallback, which is approximate.</summary>
-public static class WordTimingBuilder
+public static partial class WordTimingBuilder
 {
     public static IReadOnlyList<TranscriptionWord> FromTokens(int segmentId, int firstId, IReadOnlyList<TokenTiming> tokens)
     {
@@ -23,7 +24,7 @@ public static class WordTimingBuilder
         foreach (var token in tokens)
         {
             var text = token.Text;
-            if (string.IsNullOrWhiteSpace(text))
+            if (string.IsNullOrWhiteSpace(text) || IsSpecialToken(text))
             {
                 continue; // special token carries no word text
             }
@@ -78,6 +79,11 @@ public static class WordTimingBuilder
 
         return result;
     }
+
+    private static bool IsSpecialToken(string text) => SpecialTokenRegex().IsMatch(text);
+
+    [GeneratedRegex("^<\\|[^|]*\\|>\\s*$")]
+    private static partial Regex SpecialTokenRegex();
 
     public static IReadOnlyList<string> SplitWords(string text) =>
         text.Split(null as char[], StringSplitOptions.RemoveEmptyEntries);

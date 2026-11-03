@@ -75,9 +75,9 @@
   horizontal scrollbar). `AudioPlayer.vue` keeps only the metrics/download shell and embeds it; the ASR
   result panel gets a player from an object URL of the uploaded file held in `App.vue` (object URLs are
   now revoked on replacement/unmount - they were leaking before).
-- Karaoke word sync is **deferred to Phase 8** (steps 40-44). The seam is `WaveformPlayer`'s
-  `timeupdate` emit + `segments` prop. Decisions: offline ASR tab only, Whisper first (Nemotron token
-  alignment is a follow-up), no word data in the API yet.
+- Karaoke word sync landed in Phase 8 (steps 40-44, closed 2026-11-04). The seam is `WaveformPlayer`'s
+  `timeupdate` emit + `segments` prop; offline ASR tab only, live transcription stays excluded (its lines
+  carry client wall-clock timestamps, not audio-relative ones).
 
 ## Pending user inputs
 
@@ -498,6 +498,9 @@
   `CreateFromTensor` needs a `DenseTensor<T>` rather than a Span.
 - `System.Text` (`StringBuilder`) is not in implicit usings; `params` cannot follow an
   optional parameter - use a static fixture array plus a defaulted factory method.
+- A source-generated regex needs the containing type to be `partial`, so `WordTimingBuilder` is
+  `static partial class`. Proto messages need `using Google.Protobuf;` in a test project to call
+  `ToByteArray()` (the generated file's `pb::` alias is not visible outside Core).
 - New test files need `namespace SharpAudio.Api.Tests;` to match the existing convention.
 - Unit tests are now 160 (15 new step 9 tests); integration baseline unchanged (3 pre-existing
   `ModelHealthTests` failures for models not on disk).
@@ -518,6 +521,25 @@
   own dots (`PncInputCleanerTests` already asserts that behaviour).
 - `PncModelTestGate` has three gates: `PNC_TOKENIZER_MODEL` (English tokenizer file),
   `PNC_MULTILINGUAL_MODEL` (multilingual `sp.model`) and `PNC_MODEL_DIR` (whole bundle).
+
+### Step 44 word sync wrap-up (committed 2026-11-04)
+
+- Phase 8 is closed: build clean, unit **353/353** (8 new), integration unchanged, frontend typecheck +
+  build, wiki check **267** mapped files.
+- Word grouping rule (locked): a token whose raw text starts with whitespace begins a new word, otherwise it
+  continues the current one; special tokens (`^<\|[^|]*\|>\s*$`) and whitespace-only tokens are skipped, not
+  words. `WordTimingBuilderTests` asserts this, so `" hello"` + `"there"` is one word, not two.
+- Word ids come from a caller-supplied `firstId`; every place that renumbers segment ids also renumbers word
+  ids (`SegmentMerger`, `VadSpanTranscriber`), and `VadSpanTranscriber` shifts word times by `span.Start`
+  because Whisper.net's token ticks are relative to the span.
+- `WordTimingMapping.ToSegmentProto(segment, includeWords)` lives in Core (not the worker exe) so the proto
+  round-trip is unit-testable — same reason as `MusicWorkerHandler`.
+- `PncTextApplier` preserves words unchanged with `with`: word text stays raw ASR token text, only segment
+  text gains punctuation.
+- Wiki: `docs/wiki/asr-engines.md` gained the `word-level-timestamps` section (the header anchor existed
+  before the heading did, which the wiki check caught); `testing.md`, `frontend.md` and `pnc.md` updated.
+- `docs/API.md` was stale about segments (claimed worker mode returns empty segments); it now documents
+  `include_words` and the `words` array, and states that ids run across the whole response.
   `docker-compose.test.yml` mounts `./model-cache` as `/cache` and `./out_refs` as `/refs` and passes the gate
   variables through with `${VAR:-}`; `run-tests.sh` does not pass env vars itself, so the variable must be set
   in the calling shell.
