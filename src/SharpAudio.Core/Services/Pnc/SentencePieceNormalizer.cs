@@ -62,7 +62,7 @@ public sealed class SentencePieceNormalizer
             _units[i] = BinaryPrimitives.ReadUInt32LittleEndian(precompiledCharsMap.AsSpan(4 + i * 4, 4));
         }
 
-        _block = precompiledCharsMap[4 + trieSize..];
+        _block = precompiledCharsMap[(4 + trieSize)..];
 
         if (_block[^1] != 0)
         {
@@ -72,11 +72,25 @@ public sealed class SentencePieceNormalizer
         Validate();
     }
 
-    /// <summary>Same checks the reference makes before using a table: every node reference must stay in
-    /// the array and every leaf value must point inside the block.</summary>
+    /// <summary>Same checks the reference makes before using a table, so a table from an untrusted model
+    /// cannot read past the array or the block: the root must be a transition node with a non-zero offset,
+    /// every transition node's byte transitions must stay inside the array, a has-leaf node's target must
+    /// be a leaf, and every leaf value must point inside the block.</summary>
     private void Validate()
     {
-        for (int i = 0; i < _units.Length; i++)
+        uint root = _units[0];
+
+        if ((root & LeafFlag) != 0 || (root & 0xFF) != 0 || (root & HasLeafFlag) != 0 || Offset(root) == 0)
+        {
+            throw new InvalidDataException("SentencePiece normalizer trie has an invalid root unit.");
+        }
+
+        if ((Offset(root) | 0xFF) >= (uint)_units.Length)
+        {
+            throw new InvalidDataException("SentencePiece normalizer trie contains an out-of-bounds node reference.");
+        }
+
+        for (int i = 1; i < _units.Length; i++)
         {
             uint unit = _units[i];
 
@@ -90,21 +104,14 @@ public sealed class SentencePieceNormalizer
                 continue;
             }
 
-            int base = i ^ Offset(unit);
-
-            if (base < 0 || base >= _units.Length)
+            if (((i ^ Offset(unit)) | 0xFF) >= (uint)_units.Length)
             {
                 throw new InvalidDataException("SentencePiece normalizer trie contains an out-of-bounds node reference.");
             }
 
-            if ((unit & HasLeafFlag) != 0)
+            if ((unit & HasLeafFlag) != 0 && (_units[i ^ Offset(unit)] & LeafFlag) == 0)
             {
-                uint leafUnit = _units[base];
-
-                if ((leafUnit & LeafFlag) == 0 || (leafUnit & ValueMask) >= (uint)_block.Length)
-                {
-                    throw new InvalidDataException("SentencePiece normalizer rule value points past the replacement block.");
-                }
+                throw new InvalidDataException("SentencePiece normalizer trie has a has-leaf node that does not point at a leaf.");
             }
         }
     }
@@ -166,14 +173,20 @@ public sealed class SentencePieceNormalizer
 
         for (int i = start; i < bytes.Length; i++)
         {
-            node ^= Offset((uint)node) ^ bytes[i];
-
             if (node < 0 || node >= _units.Length)
             {
                 break;
             }
 
             uint unit = _units[node];
+            node ^= Offset(unit) ^ bytes[i];
+
+            if (node < 0 || node >= _units.Length)
+            {
+                break;
+            }
+
+            unit = _units[node];
 
             if ((unit & 0xFF) != bytes[i])
             {

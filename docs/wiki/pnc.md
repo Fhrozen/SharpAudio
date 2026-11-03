@@ -11,6 +11,7 @@ sections:
     - src/SharpAudio.Core/Services/Pnc/ITokenizer.cs
     - src/SharpAudio.Core/Services/Pnc/UnigramSentencePieceTokenizer.cs
     - src/SharpAudio.Core/Services/Pnc/SentencePieceModelReader.cs
+    - src/SharpAudio.Core/Services/Pnc/SentencePieceNormalizer.cs
   engine:
     - src/SharpAudio.Core/Services/Pnc/PncModelConfig.cs
     - src/SharpAudio.Core/Services/Pnc/PncConfigReader.cs
@@ -25,7 +26,7 @@ sections:
     - src/SharpAudio.Core/Services/Pnc/PncEnginePool.cs
     - src/SharpAudio.Core/Services/Pnc/PncTextApplier.cs
     - src/SharpAudio.Core/Services/Pnc/PunctuatingTranscriber.cs
-updated: 2026-10-26
+updated: 2026-11-03
 ---
 
 # PnC — punctuation, capitalization and sentence boundaries
@@ -54,20 +55,29 @@ per-character periods. Input must be pre-lowercased and unpunctuated.
 
 ## Tokenizer
 
-`Services/Pnc/ITokenizer.cs` is the abstraction; `UnigramSentencePieceTokenizer` is
-the first implementation (other tokenizers, e.g. xlm-roberta BPE, come later behind
-the same interface). `Encode` returns `TokenWord` groups — one per input word — with
-piece ids only (BOS/EOS are added by the pipeline, not the tokenizer), and each
-`TokenPiece` keeps its text so per-character casing and the ACRONYM rule can map
-characters back to subwords.
+`Services/Pnc/ITokenizer.cs` is the abstraction; `UnigramSentencePieceTokenizer` is the
+implementation behind it. The xlm-roberta model the plan called a BPE tokenizer is in fact
+a unigram SentencePiece model (`vocab_type: 2`, `tokenizer.json` `model` carries only
+`unk_id` and `vocab`, no merges), so segmentation was already parity with the C# DP; what
+was missing was normalization, which lives in `SentencePieceNormalizer`. `Encode` returns
+`TokenWord` groups — one per input word — with piece ids only (BOS/EOS are added by the
+pipeline, not the tokenizer), and each `TokenPiece` keeps its text so per-character casing
+and the ACRONYM rule can map characters back to subwords.
 
 Semantics (verified against `sentencepiece`, see `tools/pnc/spike_tokenizer.py`):
 
-- normalization is space-run collapse + trim only: no NFKC, no case folding, no
-  accent stripping, so `café` and `CASE` tokenize as written. Pre-lowercasing and
-  punctuation stripping are the engine's job (step 8), because the model was trained
-  on lowercase unpunctuated text — the tokenizer stays a faithful mirror of the
-  reference
+- normalization comes from the rule table the NormalizerSpec carries, not from a fixed
+  Unicode algorithm: `SentencePieceNormalizer` walks a double-array trie over UTF-8 bytes
+  plus a null-delimited replacement block, leftmost-longest, and consumes one Unicode
+  character when no rule matches. The multilingual model's table is `nmt_nfkc` (237,539
+  bytes: 177,152-byte trie = 44,288 units, 60,383-byte block), which folds full-width and
+  compatibility forms but keeps case, so `CASE` stays `CASE`. A spec with no table (the
+  English Phase C model) falls back to space-run collapse + trim, which is what the
+  tokenizer did before. Word boundaries are emitted as spaces rather than the reference's
+  U+2581 marker so the tokenizer's word split is unchanged. Pre-lowercasing and punctuation
+  stripping are the engine's job (step 8), because the English model was trained on
+  lowercase unpunctuated text — the normalizer stays a faithful mirror of the reference
+  (0 mismatches on 1,112,144 strings, `tools/pnc/verify_trie.py`)
 - split on ASCII space; each word scored with a per-word Viterbi/DP over a byte-level
   piece trie with `▁` (U+2581) prepended
 - maximize total score; ties resolve to the first piece in vocab order

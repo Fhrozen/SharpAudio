@@ -1,86 +1,75 @@
-"""Decompile the fixture blob with the algorithm the C# implements and compare to the reference."""
-
-import base64
-import struct
-
+"""Implement the C# algorithm over the fixture blob and compare with the reference on the test cases."""
+import base64, struct
 import sentencepiece as spm
 
-B64 = ("AAQAAACEAAAgDQAAAQAAgAMAAIAFAACAZA0AAAAAAIAIAACAgwwDAMKoAgCpBQAACgAAgICkAgCoPQAA"
-       "DwAAAA4AAAARAAAAEAAAABMAAAASAAAAFQAAABQAAAAXAAAAFgAAABkAAAAYAAAAGwAAABoAAAAdAAAA"
-       "HAAAAB8AAAAeAAAAIQAAACAAAAAjAAAAIgAAACUAAAAkAAAAJwAAACYAAAApAAAAKAAAACsAAAAqAAAA"
-       "LQAAACwAAAAvAAAALgAAADEAAAAwAAAAMwAAADIAAAA1AAAANAAAADcAAAA2AAAAOQAAADgAAAA7AAAA"
-       "OgAAAD0AAAA8AAAAPwAAAD4AAABhDQEAQAAAAGOMAABCAAAARQAAAEQAAABHAAAARgAAAEkAAABIAAAA"
-       "SwAAAEoAAABNAAAATAAAAE8AAABOAAAAUQAAAFAAAABTAAAAUgAAAFUAAABUAAAAVwAAAFYAAABZAAAA"
-       "WAAAAFsAAAB6cQEAXQAAAFwAAABfAAAAXgAAAGEAAABilQEAYwAAAGIAAABlAAAAZAAAAGcAAABmAAAA"
-       "aQAAAGgAAABrAAAAagAAAG0AAABsAAAAbwAAAG4AAABxAAAAcAAAAHMAAAByAAAAdQAAAHQAAAB3AAAA"
-       "dgAAAHkAAAB4AAAAewAAAHoAAAB9AAAAfAAAAH8AAAB+AAAAgQAAAIAAAACDAAAAggAAAIUAAACEAAAA"
-       "hwAAAIYAAACJAAAAiAAAAIsAAACKAAAAjQAAAIwAAACPAAAAjgAAAJEAAACQAAAAkwAAAJIAAACVAAAA"
-       "lAAAAJcAAACWAAAAmQAAAJgAAACbAAAAmgAAAJ0AAACcAAAAnwAAAJ4AAAChAAAAoAAAAKMAAACiAAAA"
-       "pQAAAKQAAACnAAAApgAAAKkAAACoAAAAqwAAAKoAAACtAAAArAAAAK8AAACuAAAAsQAAALAAAACzAAAA"
-       "sgAAALUAAAC0AAAAtwAAALYAAAC5AAAAuAAAALsAAAC6AAAAvQAAALwAAAC/AAAAvgAAAMEAAADAAAAA"
-       "wwAAAOI8AQDFAAAAxAAAAMcAAADGAAAAyQAAAMgAAADLAAAAygAAAM0AAADMAAAAzwAAAM4AAADRAAAA"
-       "0AAAANMAAADSAAAA1QAAANQAAADXAAAA1gAAANkAAADYAAAA2wAAANoAAADdAAAA3AAAAN8AAADeAAAA"
-       "4QAAAOAAAADDpAEA4gAAAOUAAADkAAAA5wAAAOYAAADpAAAA6AAAAOsAAADqAAAA7QAAAOwAAADvAAAA"
-       "7gAAAPEAAADwAAAA8wAAAPIAAAD1AAAA9AAAAPcAAAD2AAAA+QAAAPgAAAD7AAAA+gAAAP0AAAD8AAAA"
-       "/wAAAP4AAAAAIABBAFhZAFoAZQA=")
+blob = base64.b64decode("AAQAAACEAAAgDQAAAQAAgAMAAIAFAACAZA0AAAAAAIAIAACAgwwDAMKoAgCpBQAACgAAgICkAgCoPQAADwAAAA4AAAARAAAAEAAAABMAAAASAAAAFQAAABQAAAAXAAAAFgAAABkAAAAYAAAAGwAAABoAAAAdAAAAHAAAAB8AAAAeAAAAIQAAACAAAAAjAAAAIgAAACUAAAAkAAAAJwAAACYAAAApAAAAKAAAACsAAAAqAAAALQAAACwAAAAvAAAALgAAADEAAAAwAAAAMwAAADIAAAA1AAAANAAAADcAAAA2AAAAOQAAADgAAAA7AAAAOgAAAD0AAAA8AAAAPwAAAD4AAABhDQEAQAAAAGOMAABCAAAARQAAAEQAAABHAAAARgAAAEkAAABIAAAASwAAAEoAAABNAAAATAAAAE8AAABOAAAAUQAAAFAAAABTAAAAUgAAAFUAAABUAAAAVwAAAFYAAABZAAAAWAAAAFsAAAB6cQEAXQAAAFwAAABfAAAAXgAAAGEAAABilQEAYwAAAGIAAABlAAAAZAAAAGcAAABmAAAAaQAAAGgAAABrAAAAagAAAG0AAABsAAAAbwAAAG4AAABxAAAAcAAAAHMAAAByAAAAdQAAAHQAAAB3AAAAdgAAAHkAAAB4AAAAewAAAHoAAAB9AAAAfAAAAH8AAAB+AAAAgQAAAIAAAACDAAAAggAAAIUAAACEAAAAhwAAAIYAAACJAAAAiAAAAIsAAACKAAAAjQAAAIwAAACPAAAAjgAAAJEAAACQAAAAkwAAAJIAAACVAAAAlAAAAJcAAACWAAAAmQAAAJgAAABbAAAAmgAAAJ0AAACcAAAAnwAAAJ4AAAChAAAAoAAAAKMAAACiAAAApQAAAKQAAACnAAAApgAAAKkAAACoAAAAqwAAAKoAAACtAAAArAAAAK8AAACuAAAAsQAAALAAAACzAAAAsgAAALUAAAC0AAAAtwAAALYAAAC5AAAAuAAAALsAAAC6AAAAvQAAALwAAAC/AAAAvgAAAMEAAADAAAAAwwAAAOI8AQDFAAAAxAAAAMcAAADGAAAAyQAAAMgAAADLAAAAygAAAM0AAADMAAAAzwAAAM4AAADRAAAA0AAAANMAAADSAAAA1QAAANQAAADXAAAA1gAAANkAAADYAAAA2wAAANoAAADdAAAA3AAAAN8AAADeAAAA4QAAAOAAAADDpAEA4gAAAOUAAADkAAAA5wAAAOYAAADpAAAA6AAAAOsAAADqAAAA7QAAAOwAAADvAAAA7gAAAPEAAADwAAAA8wAAAPIAAAD1AAAA9AAAAPcAAAD2AAAA+QAAAPgAAAD7AAAA+gAAAP0AAAD8AAAA/wAAAP4AAAAAIABBAFhZAFoAZQA=")
+n = struct.unpack_from("<I", blob, 0)[0]
+units = [struct.unpack_from("<I", blob, 4 + i * 4)[0] for i in range(n // 4)]
+block = blob[4 + n:]
+FLAG, MASK = 0x80000000, 0x7FFFFFFF
 
-cm = base64.b64decode(B64)
-n = struct.unpack_from("<I", cm, 0)[0]
-units = [struct.unpack_from("<I", cm, 4 + i * 4)[0] for i in range(n // 4)]
-block = cm[4 + n:]
-FLAG = 0x80000000
-VM = (1 << 31) - 1
+def offset(u):
+    base = u >> 10
+    return base << 8 if (u & (1 << 9)) else base
 
-
-def off(u):
-    b = u >> 10
-    return b << 8 if (u & (1 << 9)) else b
-
-
-def longest(key):
-    node = 0
-    best_len, best_val = 0, None
-    for i in range(len(key)):
-        node ^= off(units[node]) ^ key[i]
-        if node >= len(units):
-            break
+def longest(b, start):
+    node, best, val = 0, 0, -1
+    for i in range(start, len(b)):
+        node ^= offset(units[node]) ^ b[i]
+        if node >= len(units): break
         u = units[node]
-        if (u & 0xFF) != key[i]:
-            break
+        if (u & 0xFF) != b[i]: break
         if (u >> 8) & 1:
-            lp = node ^ off(u)
-            if lp < len(units) and units[lp] & FLAG:
-                best_len, best_val = i + 1, units[lp] & VM
-    return best_len, best_val
+            leaf = units[node ^ offset(u)]
+            if leaf & FLAG:
+                best, val = i - start + 1, leaf & MASK
+    return best, val
 
+def clen(b, i):
+    c = b[i]
+    return 1 if c < 0xC0 else (2 if c < 0xE0 else (3 if c < 0xF0 else 4))
 
-def char_len(b, i):
-    first = b[i]
-    return 1 if first < 0xC0 else (2 if first < 0xE0 else (3 if first < 0xF0 else 4))
-
-
-def normalize(s):
+def csharp(text):
+    b = text.encode()
     out = [" "]
-    b = s.encode()
     i = 0
     while i < len(b):
-        ln, val = longest(b[i:])
+        ln, val = longest(b, i)
         if ln == 0:
-            ln = char_len(b, i)
+            ln = clen(b, i)
             out.append(b[i:i + ln].decode("utf-8", "replace"))
         else:
             end = block.find(b"\x00", val)
             out.append(block[val:end].decode("utf-8"))
         i += ln
     text = "".join(out)
-    words = [w for w in text.split(" ") if w]
-    return "\u2581" + "\u2581".join(words)
+    return " ".join(w for w in text.split(" ") if w)
 
+def wvarint(o, v):
+    while True:
+        x = v & 0x7F
+        v >>= 7
+        if v: o.append(x | 0x80)
+        else: o.append(x); return
 
-norm = spm.SentencePieceNormalizer(model_file="/refs/xlm-roberta_punctuation_fullstop_truecase/sp.model")
-norm.load_from_serialized_proto(open("/tmp/tiny.model", "rb").read()) if False else None
+spec = bytearray()
+wvarint(spec, (1 << 3) | 2)
+name = b"user_defined"
+wvarint(spec, len(name)); spec += name
+wvarint(spec, (2 << 3) | 2)
+wvarint(spec, len(blob)); spec += blob
+model = bytearray()
+wvarint(model, (3 << 3) | 2)
+wvarint(model, len(spec)); model += spec
+path = "/tmp/fixture.model"
+open(path, "wb").write(bytes(model))
+ref = spm.SentencePieceNormalizer(model_file=path, add_dummy_prefix=True, remove_extra_whitespaces=True, escape_whitespaces=False)
 
-probes = ["xay", "xzy", "xab y", "xcdy", "xéy", "x y", "x(y", "xayb", "xqy"]
-print("probe | mine")
-for p in probes:
-    print(f"{p!r} -> {normalize(p)!r}")
+cases = ["xay", "xzy", "xab y", "xcdy", "x y", "xqy", " ay ", "x\u00c3\u00a9y", "x\u2028y", "a  b", "CASE", "a b", "a", "", "a\tq"]
+bad = 0
+for c in cases:
+    mine, want = csharp(c).strip(), ref.normalize(c).strip()
+    if mine != want: bad += 1
+    print(f"{c!r} C#={mine!r} ref={want!r}{'  MISMATCH' if mine != want else ''}")
+print("mismatches:", bad)
+

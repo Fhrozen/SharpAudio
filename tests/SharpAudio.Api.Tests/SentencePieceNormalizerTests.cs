@@ -1,4 +1,5 @@
 // wiki: testing#unit-tests
+using System.Text;
 using SharpAudio.Core.Services.Pnc;
 
 namespace SharpAudio.Api.Tests;
@@ -56,8 +57,8 @@ public sealed class SentencePieceNormalizerTests
         Assert.Equal("xqy", Fixture().Normalize("xqy"));
 
         // A multi-byte character with no rule is consumed whole, not one byte at a time.
-        var tableOnly = new SentencePieceNormalizer("user_defined", Convert.FromBase64String(FixtureBlobBase64));
-        Assert.Equal("\u00e9", tableOnly.Normalize("\u00c3\u00a9"));
+        Assert.Equal("\u00e4", Fixture().Normalize("\u00e4"));
+        Assert.Equal("x\u00e4y", Fixture().Normalize("x\u00e4y"));
     }
 
     [Fact]
@@ -71,9 +72,9 @@ public sealed class SentencePieceNormalizerTests
     public void Normalize_emits_word_boundaries_as_spaces_for_the_tokenizer_to_split_on()
     {
         // The reference writes its word-start marker here; the normalizer spells it as a space so the
-        // tokenizer's word split is unchanged.
-        Assert.Equal("a b", Fixture().Normalize("a b"));
-        Assert.Equal("a", Fixture().Normalize("a"));
+        // tokenizer's word split is unchanged. "q" has no rule, so the boundary is the only change.
+        Assert.Equal("q b", Fixture().Normalize("q b"));
+        Assert.Equal("q", Fixture().Normalize("q"));
     }
 
     [Fact]
@@ -90,28 +91,12 @@ public sealed class SentencePieceNormalizerTests
     }
 
     [Fact]
-    public void Normalize_treats_an_out_of_range_leaf_value_as_no_match()
+    public void Normalize_rejects_a_rule_value_that_points_past_the_block()
     {
-        // Hand-built table: root -> 'a' -> leaf with the reference's -1 sentinel as its value. The
-        // reference rejects a value at or past the end of the replacement block, so 'a' is consumed as
-        // itself rather than replaced.
-        var units = new uint[256];
-        units[0] = (1 << 10) | 0x61;
-        units[96] = (1 << 10) | (1 << 8) | 0x61;
-        units[97] = 0x80000000 | 0x7FFFFFFF;
-
-        var blob = new byte[4 + units.Length * 4 + 1];
-        for (int i = 0; i < units.Length; i++)
-        {
-            blob[4 + i * 4] = (byte)(units[i] & 0xFF);
-            blob[4 + i * 4 + 1] = (byte)(units[i] >> 8 & 0xFF);
-            blob[4 + i * 4 + 2] = (byte)(units[i] >> 16 & 0xFF);
-            blob[4 + i * 4 + 3] = (byte)(units[i] >> 24 & 0xFF);
-        }
-
-        blob[^1] = 0;
-
-        Assert.Equal("ay", new SentencePieceNormalizer("handbuilt", blob).Normalize("ay"));
+        // Hand-built table: root -> 'a' -> leaf. The reference validates the table before using it, so a
+        // value at or past the end of the block is rejected rather than read.
+        var blob = HandBuiltBlob([0x61, (1 << 10) | (1 << 8) | 0x61, 0x80000000 | 0x7FFFFFFF], "\0");
+        Assert.Throws<InvalidDataException>(() => new SentencePieceNormalizer("handbuilt", blob));
     }
 
     [Fact]
@@ -120,7 +105,28 @@ public sealed class SentencePieceNormalizerTests
         // The reference requires the trie to be at least 1024 bytes and a multiple of 1024.
         Assert.Throws<InvalidDataException>(() => new SentencePieceNormalizer("bad", [1, 2, 3, 4, 5]));
 
-        var blob = new byte[4 + 1024 + 1];
-        Assert.Throws<InvalidDataException>(() => new SentencePieceNormalizer("bad", blob));
+        // A transition node whose byte transitions fall outside the array.
+        Assert.Throws<InvalidDataException>(() => new SentencePieceNormalizer("bad", HandBuiltBlob([1 << 10, 0x3FF << 10], "x\0")));
+    }
+
+    // Units are the trie entries after the root, which the reference requires to be a transition node with
+    // a non-zero offset; the blob is <trie size><units><null-terminated block>.
+    private static byte[] HandBuiltBlob(uint[] unitsAfterRoot, string block)
+    {
+        var units = new uint[256];
+        units[0] = 1 << 10;
+        Array.Copy(unitsAfterRoot, 0, units, 1, unitsAfterRoot.Length);
+
+        var blob = new byte[4 + units.Length * 4 + block.Length];
+        for (int i = 0; i < units.Length; i++)
+        {
+            blob[4 + i * 4] = (byte)(units[i] & 0xFF);
+            blob[4 + i * 4 + 1] = (byte)(units[i] >> 8 & 0xFF);
+            blob[4 + i * 4 + 2] = (byte)(units[i] >> 16 & 0xFF);
+            blob[4 + i * 4 + 3] = (byte)(units[i] >> 24 & 0xFF);
+        }
+
+        Encoding.UTF8.GetBytes(block).CopyTo(blob, 4 + units.Length * 4);
+        return blob;
     }
 }

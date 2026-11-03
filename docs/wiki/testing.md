@@ -34,6 +34,7 @@ sections:
     - tests/SharpAudio.Api.Tests/PncWindowPlannerTests.cs
     - tests/SharpAudio.Api.Tests/PunctuatingTranscriberTests.cs
     - tests/SharpAudio.Api.Tests/SegmentMergerTests.cs
+    - tests/SharpAudio.Api.Tests/SentencePieceNormalizerTests.cs
     - tests/SharpAudio.Api.Tests/ServerModeTests.cs
     - tests/SharpAudio.Api.Tests/SherpaOnnxTtsSynthesizerTests.cs
     - tests/SharpAudio.Api.Tests/SileroVadGateTests.cs
@@ -77,6 +78,8 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/AsrCircularTests.cs
   pnc-tokenizer-golden-test:
     - tests/SharpAudio.Api.IntegrationTests/PncTokenizerGoldenTests.cs
+  pnc-multilingual-tokenizer-golden-test:
+    - tests/SharpAudio.Api.IntegrationTests/PncMultilingualTokenizerGoldenTests.cs
   pnc-engine-golden-test:
     - tests/SharpAudio.Api.IntegrationTests/PncEngineGoldenTests.cs
   music-golden-tests:
@@ -89,7 +92,7 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/GemmaBpeTokenizerGoldenTests.cs
   running-tests:
     - tests/run-tests.sh
-updated: 2026-11-02
+updated: 2026-11-03
 ---
 
 # SharpAudio Wiki — Testing
@@ -272,6 +275,18 @@ reference (`tools/pnc/spike_tokenizer.py`). Gated by `Support/PncModelTestGate.c
 (`PNC_TOKENIZER_MODEL` env var, skipped when unset) so the model file is not
 committed. See [docs/wiki/pnc.md](pnc.md).
 
+## PnC multilingual tokenizer golden test
+
+`tests/SharpAudio.Api.IntegrationTests/PncMultilingualTokenizerGoldenTests.cs` checks the
+rule-table normalization and the segmentation it feeds, against the Python reference for
+`1-800-BAD-CODE/xlm-roberta_punctuation_fullstop_truecase`. Expectations come from
+`tools/pnc/word_groups.py`. Gated by `Support/PncModelTestGate.cs` through
+`PNC_MULTILINGUAL_MODEL` (the path of `sp.model`), skipped when unset, so the asset is not
+committed. `docker-compose.test.yml` mounts `./out_refs` as `/refs` and passes the gate
+variables through, so it runs with
+`PNC_MULTILINGUAL_MODEL=/refs/xlm-roberta_punctuation_fullstop_truecase/sp.model
+./tests/run-tests.sh integration`. See [docs/wiki/pnc.md](pnc.md#tokenizer).
+
 ## PnC engine golden test
 
 `tests/SharpAudio.Api.IntegrationTests/PncEngineGoldenTests.cs` runs the whole PnC path —
@@ -283,9 +298,10 @@ found that the 2-D label tensors were being read with a single index and that pa
 
 Gated by `Support/PncModelTestGate.cs` through `PNC_MODEL_DIR`, the directory holding the
 downloaded bundle (`config.yaml`, `.model`, `.onnx`), skipped when unset. `docker-compose.test.yml`
-mounts `./model-cache` but not `./out_refs`, so point the env var at a path visible in the
-container. Golden text is ASR-shaped: the engine cleans its input before tokenizing, so the
-expectation is the reference run on the cleaned text.
+mounts `./model-cache` as `/cache` and `./out_refs` as `/refs`, and passes the gate variables through
+with `${VAR:-}`, so `run-tests.sh` needs the variable set in the calling shell. Golden text is
+ASR-shaped: the engine cleans its input before tokenizing, so the expectation is the reference run on
+the cleaned text.
 
 ## Music golden tests
 

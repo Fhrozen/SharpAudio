@@ -55,7 +55,7 @@
 | 25 | Music | Docker targets/env + license notices | Done (awaiting acceptance) |
 | 26 | Music | Frontend panel + attribution | Done (awaiting acceptance) |
 | 27 | Music | Final tests + wiki + wrap-up | Done (awaiting acceptance) |
-| 28 | Multilingual PnC | Other tokenizers behind `ITokenizer` (BPE, WordPiece) | Not started |
+| 28 | Multilingual PnC | Rule-table normalization behind `ITokenizer` (`SentencePieceNormalizer`) + golden tests | Done (awaiting acceptance) |
 | 29 | Multilingual PnC | Per-language label sets + ACRONYM rule | Not started |
 | 30 | Multilingual PnC | Per-model windowing params + punctuation-only branch | Not started |
 | 31 | Multilingual PnC | oliverguhr ONNX export spike + parity | Not started |
@@ -123,9 +123,11 @@ Create this file, `FEATURES_MEMORY.md`, the builder agent file, a repo-memory po
 > The swap must be an asset/config change only, so tokenizer, label sets and windowing params are config-driven
 > from the start (that design lands in Phase C).
 
-- **28**: additional `ITokenizer` implementations (xlm-roberta BPE: vocab 250,002, vocab/merges from assets,
-  `add_prefix_space` parity with Python `tokenizers`); golden tests. `ITokenizer` and the unigram
-  implementation already exist from step 7.
+- **28** (corrected): the xlm-roberta asset is not a BPE model — it is a unigram SentencePiece model
+  (`vocab_type: 2`, `tokenizer.json` `model` has only `unk_id` and `vocab`, no merges), so segmentation was
+  already at parity with the step 7 DP. What was missing was normalization, which is read from the rule table
+  embedded in `sp.model` (NormalizerSpec field 3, `nmt_nfkc`, 237,539 bytes). New
+  `SentencePieceNormalizer` + golden tests; `ITokenizer` and the unigram implementation stay as they were.
 - **29**: per-language `PncLabelSet` loaded per model from an asset; case head optional (null when the model has
   no case head). No hardcoded labels - the config-driven design comes from Phase C.
 - **30**: generalize `PncEngine` windowing to per-model params (NeMo 128/32/62; oliverguhr overlap 32 with

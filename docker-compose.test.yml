@@ -40,9 +40,16 @@ services:
       MODEL_CACHE_DIR: /cache
       ESPEAK_DATA_DIR: /app/assets/espeak-ng-data
       ASPNETCORE_URLS: http://+:8080
+      # Gate variables are passed through when the operator sets them, so the golden tests can run in the
+      # container without anything being committed.
+      PNC_TOKENIZER_MODEL: ${PNC_TOKENIZER_MODEL:-}
+      PNC_MODEL_DIR: ${PNC_MODEL_DIR:-}
+      PNC_MULTILINGUAL_MODEL: ${PNC_MULTILINGUAL_MODEL:-}
+      MUSIC_MODEL_DIR: ${MUSIC_MODEL_DIR:-}
     volumes:
       - ./model-cache:/cache
       - ./assets:/app/assets:ro
+      - ./out_refs:/refs:ro
       - ./test-results:/src/test-results
     depends_on:
       sharp-audio:
