@@ -32,8 +32,8 @@ public sealed class WhisperAsrEngine : IDisposable
         try
         {
             var builderFactory = _factory.CreateBuilder()
-                .WithLanguage(string.IsNullOrWhiteSpace(language) ? "auto" : language);
-
+            .WithLanguage(string.IsNullOrWhiteSpace(language) ? "auto" : language)
+            .WithTokenTimestamps();
             using var processor = builderFactory.Build();
 
             // Whisper.net requires exactly 16kHz input and does not resample internally.
@@ -44,6 +44,7 @@ public sealed class WhisperAsrEngine : IDisposable
             var segments = new List<TranscriptionSegment>();
             string? detectedLanguage = string.IsNullOrWhiteSpace(language) ? null : language;
             var segmentId = 1;
+            var wordId = 1;
 
             await foreach (var segment in processor.ProcessAsync(audioStream, cancellationToken))
             {
@@ -55,7 +56,17 @@ public sealed class WhisperAsrEngine : IDisposable
                 var segmentText = segment.Text.Trim();
                 textBuilder.Append(segmentText);
                 detectedLanguage ??= segment.Language;
-                segments.Add(new TranscriptionSegment(segmentId++, segment.Start.TotalSeconds, segment.End.TotalSeconds, segmentText));
+
+                // Token ticks are centiseconds, so they are converted before grouping.
+                var timings = segment.Tokens.Select(t => new TokenTiming(t.Id, t.Start * 0.01, t.End * 0.01, t.Text ?? "")).ToList();
+                var words = WordTimingBuilder.FromTokens(segmentId, wordId, timings);
+                if (words.Count == 0)
+                {
+                    words = WordTimingBuilder.Proportional(segmentId, wordId, segmentText, segment.Start.TotalSeconds, segment.End.TotalSeconds);
+                }
+
+                wordId += words.Count;
+                segments.Add(new TranscriptionSegment(segmentId++, segment.Start.TotalSeconds, segment.End.TotalSeconds, segmentText, 0, words));
             }
 
             return (textBuilder.ToString().Trim(), detectedLanguage, segments);

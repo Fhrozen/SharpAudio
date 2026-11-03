@@ -67,8 +67,8 @@
 | 37 | Audio decode | Lower the CI ffmpeg image-size threshold | Done (awaiting acceptance) |
 | 38 | Audio decode | ffmpeg-free unit tests + extended gated theory | Done (awaiting acceptance, coverage gap: corrupt-input and flag-selection tests missing) |
 | 39 | Audio decode | Docs, config, wiki headers | Done (awaiting acceptance) |
-| 40 | Word sync | Gate: does Whisper.net expose per-token timings? | Not started |
-| 41 | Word sync | `TranscriptionWord` model + engine word timings | Not started |
+| 40 | Word sync | Gate: does Whisper.net expose per-token timings? | Accepted (YES — see step 40) |
+| 41 | Word sync | `TranscriptionWord` model + engine word timings | In progress |
 | 42 | Word sync | Proto/API `words` + worker mapping + `docs/API.md` | Not started |
 | 43 | Word sync | Frontend karaoke highlight driven by the player clock | Not started |
 | 44 | Word sync | Tests + wiki + wrap-up | Not started |
@@ -221,6 +221,14 @@ wall-clock timestamps, not audio-relative ones, so there is nothing to sync agai
   word timings (`whisper_full_get_token_word`-style) through its public API. If it does not, the
   fallback is proportional timing: split the segment span across words by character length, and label
   the API response as approximate. Record the answer here before step 41.
+
+  **Gate answer (2026-11-03): YES for Whisper, no for Nemotron.** Whisper.net 1.8.1 exposes
+  `SegmentData.Tokens` (`WhisperToken[]`: `Id`, `TimestampId`, `Start`, `End`, `DtwTimestamp`, `VoiceLen`,
+  `Text`) plus `WithTokenTimestamps()` / `WithTokenTimestampsThreshold()` / `SplitOnWord()`. Two caveats:
+  `WhisperToken.Start/End` are raw whisper.cpp **centisecond ticks** (`long`) while `SegmentData.Start/End`
+  are already `TimeSpan` (`t0 * 10` ms), so word timings must be `Start * 10` ms; and there is no
+  `whisper_full_get_token_word`, so word grouping is done in C# from `WhisperToken.Text`. The
+  proportional-by-character fallback therefore applies only to Nemotron and is flagged approximate.
 - **41**: `Models/TranscriptionWord.cs` - `record TranscriptionWord(int Id, double Start, double End,
   string Text, int SegmentId)`; word timings attached to the existing `TranscriptionSegment` (which
   keeps its own `Start`/`End`). Only the Whisper engine fills them; Nemotron segments stay word-less

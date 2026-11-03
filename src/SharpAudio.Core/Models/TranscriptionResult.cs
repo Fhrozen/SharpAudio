@@ -7,7 +7,8 @@ public sealed record TranscriptionResult(
     double ProcessingTimeSeconds,
     double AudioDurationSeconds,
     int CharacterCount,
-    IReadOnlyList<TranscriptionSegment>? Segments = null)
+    IReadOnlyList<TranscriptionSegment>? Segments = null,
+    IReadOnlyList<TranscriptionWord>? Words = null)
 {
     public double Rtf => ProcessingTimeSeconds / AudioDurationSeconds;
 }

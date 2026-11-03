@@ -21,7 +21,10 @@ public static class SegmentMerger
             if (merged.Count > 0 && segment.End - segment.Start < minDurationSeconds)
             {
                 var previous = merged[^1];
-                merged[^1] = previous with { End = segment.End, Text = $"{previous.Text} {segment.Text}".Trim() };
+                var words = previous.Words is null && segment.Words is null
+                    ? null
+                    : (IReadOnlyList<TranscriptionWord>)[.. previous.Words ?? [], .. segment.Words ?? []];
+                merged[^1] = previous with { End = segment.End, Text = $"{previous.Text} {segment.Text}".Trim(), Words = words };
             }
             else
             {
@@ -34,13 +37,18 @@ public static class SegmentMerger
         {
             var first = merged[0];
             var second = merged[1];
-            merged[1] = second with { Start = first.Start, Text = $"{first.Text} {second.Text}".Trim() };
+            var words = first.Words is null && second.Words is null
+                ? null
+                : (IReadOnlyList<TranscriptionWord>)[.. first.Words ?? [], .. second.Words ?? []];
+            merged[1] = second with { Start = first.Start, Text = $"{first.Text} {second.Text}".Trim(), Words = words };
             merged.RemoveAt(0);
         }
 
+        var wordId = 1;
         for (var i = 0; i < merged.Count; i++)
         {
-            merged[i] = merged[i] with { Id = i + 1 };
+            var words = merged[i].Words?.Select(word => word with { Id = wordId++, SegmentId = i + 1 }).ToList();
+            merged[i] = merged[i] with { Id = i + 1, Words = words };
         }
 
         return merged;

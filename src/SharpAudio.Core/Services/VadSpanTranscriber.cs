@@ -41,6 +41,7 @@ public sealed class VadSpanTranscriber(
         var segments = new List<TranscriptionSegment>();
         string? detectedLanguage = null;
         var segmentId = 1;
+        var wordId = 1;
 
         foreach (var span in spans)
         {
@@ -59,7 +60,15 @@ public sealed class VadSpanTranscriber(
 
             foreach (var segment in spanResult.Segments)
             {
-                segments.Add(segment with { Id = segmentId++, Start = span.Start + segment.Start, End = span.Start + segment.End });
+                var words = segment.Words?.Select(word => word with
+                {
+                    Id = wordId++,
+                    SegmentId = segmentId,
+                    Start = span.Start + word.Start,
+                    End = span.Start + word.End
+                }).ToList();
+
+                segments.Add(segment with { Id = segmentId++, Start = span.Start + segment.Start, End = span.Start + segment.End, Words = words });
             }
         }
 

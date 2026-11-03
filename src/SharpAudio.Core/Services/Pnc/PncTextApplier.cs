@@ -21,8 +21,8 @@ public static class PncTextApplier
     public static TranscriptionResult Apply(IPncEngine engine, TranscriptionResult result)
     {
         var text = Apply(engine, result.Text);
-        var segments = result.Segments?.Select(segment =>
-            new TranscriptionSegment(segment.Id, segment.Start, segment.End, Apply(engine, segment.Text))).ToList();
+        // Word text stays the raw ASR token text, so punctuation only changes the segment text.
+        var segments = result.Segments?.Select(segment => segment with { Text = Apply(engine, segment.Text) }).ToList();
 
         return result with { Text = text, CharacterCount = text.Length, Segments = segments };
     }

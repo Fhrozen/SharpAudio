@@ -159,6 +159,7 @@ public sealed class NemotronAsrEngine : IDisposable
 
         var segments = new List<TranscriptionSegment>();
         var nextId = 1;
+        var wordId = 1;
         foreach (var region in regions)
         {
             var tokenStart = cumulativeTokens[region.StartFrame];
@@ -174,7 +175,18 @@ public sealed class NemotronAsrEngine : IDisposable
                 continue;
             }
 
-            segments.Add(new TranscriptionSegment(nextId++, region.StartSeconds, region.EndSeconds, regionText));
+            // Nemotron has no per-token alignment, so its word timings are proportional and approximate.
+            var timings = tokenIds.GetRange(tokenStart, tokenEnd - tokenStart)
+                .Select(id => new TokenTiming(id, 0, 0, _vocabulary.GetText(id)))
+                .ToList();
+            var words = WordTimingBuilder.FromTokens(nextId, wordId, timings);
+            if (words.Count == 0)
+            {
+                words = WordTimingBuilder.Proportional(nextId, wordId, regionText, region.StartSeconds, region.EndSeconds);
+            }
+
+            wordId += words.Count;
+            segments.Add(new TranscriptionSegment(nextId++, region.StartSeconds, region.EndSeconds, regionText, 0, words));
         }
 
         return segments;

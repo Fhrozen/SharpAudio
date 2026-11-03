@@ -38,6 +38,10 @@ public sealed partial class NemotronVocabulary
 
     public string Decode(IReadOnlyList<int> tokenIds) => Decode(tokenIds, out _);
 
+    /// <summary>Raw piece for a token id, kept in SentencePiece form so word grouping can see the
+    /// word-start marker.</summary>
+    public string GetText(int tokenId) => tokenId >= 0 && tokenId < _pieces.Count ? _pieces[tokenId] : "";
+
     /// <summary>Decodes token ids to text, also surfacing the leading `&lt;xx-XX&gt;` language tag
     /// the model emits when run in auto-detect mode (stripped from the returned text either way).</summary>
     public string Decode(IReadOnlyList<int> tokenIds, out string? detectedLanguageTag)
