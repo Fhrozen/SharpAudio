@@ -8,9 +8,10 @@ namespace SharpAudio.Core.Services.Pnc;
 /// <c>1-800-BAD-CODE/punctuation_fullstop_truecase_english</c> (see <c>tools/pnc/spike_tokenizer.py</c>,
 /// which asserts parity case by case). The rules this class reproduces:
 /// <list type="bullet">
-/// <item>normalization is only collapsing runs of ASCII spaces and trimming - no NFKC, no case folding,
-/// no accent stripping; pre-lowercasing and punctuation stripping belong to the engine, because the
-/// model was trained on lowercase unpunctuated text;</item>
+/// <item>normalization comes from the rule table embedded in the model file when the spec carries one
+/// (NFKC-style replacement for the multilingual model, which keeps case); a spec with no table falls back
+/// to collapsing runs of ASCII spaces and trimming. Pre-lowercasing and punctuation stripping belong to
+/// the engine, because the English model was trained on lowercase unpunctuated text;</item>
 /// <item>words are split on ASCII space and each word is segmented with the <c>▁</c> word-start marker
 /// prepended, so pieces are returned grouped per word;</item>
 /// <item>segmentation maximizes total piece score, ties going to the piece earlier in vocab order;</item>
@@ -30,6 +31,7 @@ public sealed class UnigramSentencePieceTokenizer : ITokenizer
     private static readonly string[] SpecialPieces = ["<unk>", "<s>", "</s>", "<pad>"];
 
     private readonly IReadOnlyList<SentencePiecePiece> _pieces;
+    private readonly SentencePieceNormalizer _normalizer;
     private readonly List<TrieNode> _nodes = new();
     private readonly int[] _bytePieceIds = new int[256];
     private readonly int[] _pieceByteLengths;
@@ -44,9 +46,12 @@ public sealed class UnigramSentencePieceTokenizer : ITokenizer
 
     public bool ByteFallback { get; }
 
-    public UnigramSentencePieceTokenizer(IReadOnlyList<SentencePiecePiece> pieces, bool byteFallback = false)
+    public UnigramSentencePieceTokenizer(IReadOnlyList<SentencePiecePiece> pieces,
+                                         bool byteFallback = false,
+                                         SentencePieceNormalizer? normalizer = null)
     {
         _pieces = pieces;
+        _normalizer = normalizer ?? SentencePieceNormalizer.Identity;
         ByteFallback = byteFallback;
         _pieceByteLengths = new int[pieces.Count];
         Array.Fill(_bytePieceIds, -1);
@@ -85,7 +90,11 @@ public sealed class UnigramSentencePieceTokenizer : ITokenizer
         MaxPieceLength = pieces.Where(p => !IsSpecial(p.Piece)).Max(p => p.Type == SentencePiecePieceType.Byte ? 1 : p.Piece.Length);
     }
 
-    public static UnigramSentencePieceTokenizer FromFile(string modelPath) => new(SentencePieceModelReader.Read(modelPath));
+    public static UnigramSentencePieceTokenizer FromFile(string modelPath)
+    {
+        var model = SentencePieceModelReader.Read(modelPath);
+        return new UnigramSentencePieceTokenizer(model.Pieces, normalizer: model.Normalizer);
+    }
 
     public IReadOnlyList<TokenWord> Encode(string text)
     {
@@ -93,7 +102,7 @@ public sealed class UnigramSentencePieceTokenizer : ITokenizer
         var best = new float[64];
         var choice = new int[64];
 
-        foreach (var word in Normalize(text).Split(' '))
+        foreach (var word in _normalizer.Normalize(text).Split(' '))
         {
             if (word.Length == 0)
             {
@@ -136,31 +145,6 @@ public sealed class UnigramSentencePieceTokenizer : ITokenizer
         }
 
         return words;
-    }
-
-    private static string Normalize(string text)
-    {
-        var builder = new StringBuilder(text.Length);
-        bool inSpaceRun = false;
-
-        foreach (char c in text)
-        {
-            if (c == ' ')
-            {
-                if (!inSpaceRun)
-                {
-                    builder.Append(c);
-                    inSpaceRun = true;
-                }
-
-                continue;
-            }
-
-            builder.Append(c);
-            inSpaceRun = false;
-        }
-
-        return builder.ToString().Trim(' ');
     }
 
     /// <summary>Viterbi over the piece trie for one word (including its word-start marker), writing the

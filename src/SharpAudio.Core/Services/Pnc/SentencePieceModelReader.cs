@@ -16,29 +16,64 @@ public enum SentencePiecePieceType
     Normal = 4,
 }
 
+/// <summary>Pieces plus the normalization rule table, both read from one <c>.model</c> file.</summary>
+public readonly record struct SentencePieceModel(IReadOnlyList<SentencePiecePiece> Pieces, SentencePieceNormalizer Normalizer);
+
 /// <summary>
 /// Minimal reader for the binary SentencePiece <c>.model</c> format, which is a protobuf message with a
-/// repeated <c>parts</c> field (1) and a normalizer spec (2). Only the pieces are read: the spec this
-/// model ships has no rule tables, so normalization is applied by the tokenizer itself.
+/// repeated <c>parts</c> field (1), a TrainerSpec (2) and a NormalizerSpec (3). The NormalizerSpec carries
+/// the rule table as <c>precompiled_charsmap</c>; the English Phase C model's spec has none, so its
+/// normalization stays the space-collapse and trim the normalizer falls back to.
 /// </summary>
 public static class SentencePieceModelReader
 {
     private const int PartsField = 1;
+    private const int NormalizerSpecField = 3;
+    private const int RuleNameField = 1;
+    private const int PrecompiledCharsMapField = 2;
 
-    public static IReadOnlyList<SentencePiecePiece> Read(string modelPath)
+    public static SentencePieceModel Read(string modelPath)
     {
         var bytes = File.ReadAllBytes(modelPath);
         var pieces = new List<SentencePiecePiece>();
+        string ruleName = "identity";
+        byte[] charsMap = [];
 
         foreach (var (field, wireType, value) in ReadFields(bytes))
         {
-            if (field == PartsField && wireType == 2)
+            if (wireType != 2)
+            {
+                continue;
+            }
+
+            if (field == PartsField)
             {
                 pieces.Add(ReadPiece(value));
+                continue;
+            }
+
+            if (field == NormalizerSpecField)
+            {
+                foreach (var (subField, subWireType, subValue) in ReadFields(value))
+                {
+                    if (subWireType != 2)
+                    {
+                        continue;
+                    }
+
+                    if (subField == RuleNameField)
+                    {
+                        ruleName = System.Text.Encoding.UTF8.GetString(subValue);
+                    }
+                    else if (subField == PrecompiledCharsMapField)
+                    {
+                        charsMap = subValue;
+                    }
+                }
             }
         }
 
-        return pieces;
+        return new SentencePieceModel(pieces, new SentencePieceNormalizer(ruleName, charsMap));
     }
 
     private static SentencePiecePiece ReadPiece(byte[] message)
