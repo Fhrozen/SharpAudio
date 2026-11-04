@@ -68,7 +68,7 @@ sections:
     - src/SharpAudio.Core/Services/TextSanitizer.cs
   build-tooling-note:
     - src/SharpAudio.Api/SharpAudio.Api.csproj
-updated: 2026-11-02
+updated: 2026-11-04
 ---
 
 # SharpAudio Wiki — Backend Architecture (TTS baseline)

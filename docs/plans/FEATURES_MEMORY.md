@@ -20,8 +20,9 @@
 - Last completed step outside music: **10** (PnC frontend checkbox, gated engine golden test, wiki pass) —
   awaiting acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding
   the batch to `MaxLength` (see Gotchas).
-- Next step: **11** (diar), blocked on hosted Sortformer ONNX URLs; step 40's gate question is still
-  unanswered.
+- Next step: **12** (diar mel frontend). Step 11 gate answered YES (2026-11-04) and the user chose to
+  export locally and keep ONNX artifacts in `model-cache/` (untracked), so only the export tool and the
+  golden constants are committed.
 - Re-review pass (2026-10-26, the 17 drift items): docs/wiki/plan/memory now agree with code. One real
   bug found and fixed — `WorkerProcess` liveness on a released handle (see Gotchas). Remaining drift is
   informational: `IAudioDecoder`/`AudioDecoderOptions` are registered unconditionally while
@@ -68,6 +69,37 @@
   step 8). 119 unit tests, gated golden test 2/2 (13 cases + word grouping), python reference 34/34.
 - Spike script: `tools/music/spike_ort_load.py` (+ `tools/music/requirements.txt`).
 
+### Step 11 Sortformer export gate (2026-11-04, awaiting acceptance)
+
+- Gate answered YES in the spike container. `tools/diar/export_sortformer.py` restores the checkpoint
+  (`model-cache/diar-checkpoint/sortformer_v2.nemo`, whose embedded `model_config.yaml` is what installed
+  NeMo 3.0.0 accepts — the checkout YAML has extra `sortformer_modules` keys), sets `streaming_mode = False`,
+  and exports an `nn.Module` wrapper around `frontend_encoder` + `forward_infer`.
+- Export IO names: inputs `features` `(1, 128, frames)` (mel, frame axis dynamic) and `features_length`;
+  single output `probs` `(1, frames/8, 4)` — the 8x subsampling conv is inside the graph, so the output is
+  already 80 ms frames. Opset 17.
+- `concat_and_pad` is untraceable (Python loop with dynamic slicing), so the offline graph must not call it;
+  zero-length spkcache/fifo is what `forward_for_export` needs for parity, and the wrapper avoids it.
+- Preprocessor contract (from the checkpoint config + installed NeMo): `normalize: "NA"` (no per-feature
+  z-score), 16 kHz, 25 ms window, 10 ms hop, n_fft 512, 128 mels, Slaney mel norm, fmin 0 / fmax sr/2,
+  preemphasis 0.97, `log_zero_guard` add-type `2^-24`, symmetric Hann (`periodic=False`), `dither 1e-5`
+  applied only when `training` — so `model.eval()` matters, and `torch.onnx.export` flips the module to
+  training mode (re-enter `eval()` before any post-export torch comparison).
+- Offline path requires peak normalization `x * 1/(max(x) + 1e-3)` applied once; the streaming path does not
+  apply it. Applying it twice produced a 0.40 parity error earlier.
+- Golden fixture `out_refs/NeMo-Speech.cpp/test_files/diar/ami_en2002d_2132.wav` (60 s, 16 kHz mono): 750
+  frames, mean per speaker `[0.2653, 0.2573, 0.1084, 0.0007]`; ORT vs torch max abs diff 7.2e-7 at the traced
+  length and 7.5e-7 at a different frame count (dynamic axis confirmed at 300 and 563 frames).
+- Segmentation parity (`tools/diar/probe_parity.py`, `tools/diar/probe_order.py`): pure hysteresis + pad +
+  gap merge + min-duration filter reproduces NeMo `diarize` on the fixture for all four speakers. Two notes:
+  NeMo's `filtering` applies `min_duration_on` **before** the short-gap merge (VadSegmenter merges then
+  filters) — on this fixture the order makes no difference, but it can on other audio; and NeMo's final
+  segment end is `len(p) * frame` only when the last frame is above the offset, so a trailing segment can
+  differ by one frame (60.07 vs 60.08 here). NeMo `diarize` defaults to `streaming_mode = True`, so parity
+  must force `streaming_mode = False` to match the exported graph.
+- Discrepancy for step 13: plan says max duration cap default 600 s, but `pos_emb_max_len` 5000 x 8 x 10 ms
+  = 400 s (6.6 min) is the hard graph limit (NeMo.cpp throws there). Needs a user decision.
+
 ### Frontend (2026-10-26, user-requested, not a plan step)
 
 - `frontend/src/components/WaveformPlayer.vue` is now the single player for both tabs (TTS + ASR), built
@@ -81,7 +113,6 @@
 
 ## Pending user inputs
 
-- Hosted URLs for exported Sortformer ONNX (needed from step 11/13).
 - PnC no longer needs a hosted export: the HF model is already ONNX. Downloading it (210 MB) needs the
   user's permission.
 
