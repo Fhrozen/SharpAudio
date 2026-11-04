@@ -39,7 +39,7 @@
 | 9 | PnC | Worker/proto/endpoint wiring (`punctuate`) | Accepted |
 | 10 | PnC | Frontend + docs + integration test | Done (awaiting acceptance) |
 | 11 | Diar | Sortformer ONNX export spike + parity | Done (awaiting acceptance) |
-| 12 | Diar | 128-mel feature extractor reuse | Not started |
+| 12 | Diar | 128-mel feature extractor reuse | Done (awaiting acceptance) |
 | 13 | Diar | `SortformerEngine` | Not started |
 | 14 | Diar | `DiarSegmenter` + `AssignSpeakers` | Not started |
 | 15 | Diar | Worker/proto/endpoint wiring (`diarize`) | Not started |

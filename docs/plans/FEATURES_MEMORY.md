@@ -20,9 +20,9 @@
 - Last completed step outside music: **10** (PnC frontend checkbox, gated engine golden test, wiki pass) —
   awaiting acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding
   the batch to `MaxLength` (see Gotchas).
-- Next step: **12** (diar mel frontend). Step 11 gate answered YES (2026-11-04) and the user chose to
-  export locally and keep ONNX artifacts in `model-cache/` (untracked), so only the export tool and the
-  golden constants are committed.
+- Step 12 (diar mel frontend) is done and awaiting acceptance; **next step: 13** (`SortformerEngine`). Step 11
+  gate answered YES (2026-11-04) and the user chose to export locally and keep ONNX artifacts in
+  `model-cache/` (untracked), so only the export tool and the golden constants are committed.
 - Re-review pass (2026-10-26, the 17 drift items): docs/wiki/plan/memory now agree with code. One real
   bug found and fixed — `WorkerProcess` liveness on a released handle (see Gotchas). Remaining drift is
   informational: `IAudioDecoder`/`AudioDecoderOptions` are registered unconditionally while
@@ -98,7 +98,43 @@
   differ by one frame (60.07 vs 60.08 here). NeMo `diarize` defaults to `streaming_mode = True`, so parity
   must force `streaming_mode = False` to match the exported graph.
 - Discrepancy for step 13: plan says max duration cap default 600 s, but `pos_emb_max_len` 5000 x 8 x 10 ms
-  = 400 s (6.6 min) is the hard graph limit (NeMo.cpp throws there). Needs a user decision.
+  = 400 s (6.6 min) is the hard graph limit (NeMo.cpp throws there). **User decision (2026-11-04): the cap is
+  400 s**, the graph limit, with a clear error.
+- **User decisions locked for Phase B (2026-11-04)**: permission to start step 12; cap = 400 s; keep
+  `VadSegmenter`'s ordering (short-gap merge then `min_duration_on`) and document NeMo's
+  `filter_speech_first = 1.0` difference as a note; diarization stays worker-only (no in-process
+  `IDiarizer`) because `SingleActiveEnginePool` holds one engine per worker; `TranscriptionSegment` is
+  extended as a record (breaking); shared `MelFrontendOptions` + `MelSpectrogramExtractor` with Nemotron
+  calling it with `normalize="NA"` + periodic Hann so its parity tests are unaffected; 80 ms frame
+  aggregation stays inside the ONNX graph so `DiarSegmenter` works at a single `frameMs = 80`.
+
+### Step 12 shared mel frontend (2026-11-04, awaiting acceptance)
+
+- `Options/MelFrontendOptions.cs` + `Services/MelSpectrogramExtractor.cs`: the shared 128-mel log-mel frontend
+  (Slaney triangular filterbank with area normalization, radix-2 FFT, Hann window, preemphasis 0.97,
+  `log_zero_guard` add-type `2^-24`). Two conventions differ only in alignment: Sortformer centers frames
+  (`n_fft/2` pad both sides) and left-aligns the window inside the FFT frame; Nemotron left-aligns frames with
+  trailing pad and centers the window (offset `(nFft - winLength) / 2 = 56`), and carries the previous chunk's
+  raw non-emphasized tail as left context.
+- `FrameCount` is `samples / hop_length` (NeMo's `get_seq_len` reduces to this: 6000 frames for the 60 s
+  fixture). `Process` is stateful across calls via `Reset()`. `normalize: "NA"` means normalization is skipped;
+  `dither 1e-5` applies only when `training`, so eval mel is deterministic.
+- Golden reference `tools/diar/mel_reference.py` (untracked) mirrors C# dtype and rounding point-for-point, so
+  SHA256 checksums are exact, not approximate. Constants: filterbank `254971941fad02cc`, Sortformer ramp(6400)
+  `61461acc41370bd2`, Nemotron `789eee94931bfd43`, streamed `Ramp(3200)` + `Ramp(3200, 65537)`
+  `01d4a36f18d0242a`. Librosa comparison max abs diff `3.725290298461914e-09` (float32 rounding only, 102 rows)
+  — the formula is identical.
+- **Signed zero gotcha**: the filterbank checksums differed while every cell matched, because numpy's
+  `np.maximum(0, ...)` can return `-0.0` where C# `Math.Max(0, ...)` returns `+0.0`. The reference canonicalises
+  with `+ 0.0`. A SHA256 golden must mirror dtype and rounding exactly, or be asserted with tolerance.
+- A symmetric Hann window is zero at both ends (`0.5 - 0.5*cos(0)`), so a golden test must not assert
+  `Window[1] != 0`; assert a mid-window index instead.
+- `NemotronFeatureExtractor` is now a caller of the frontend (it keeps only the mel frame cache); its own DSP
+  was deleted, and no existing test asserts mel values, so Nemotron parity is unaffected.
+- Test count: **359 unit tests (359 pass)**; wiki check 270 mapped files, passes. New `## Mel frontend` section
+  in `docs/wiki/asr-engines.md`, `MelFrontendGoldenTests.cs` added to `docs/wiki/testing.md`.
+- Gotcha: `./tests/run-tests.sh build` runs the compose `build` service, not the `unit-tests` image — new test
+  files need `docker compose -f docker-compose.test.yml build unit-tests` before `./tests/run-tests.sh unit`.
 
 ### Frontend (2026-10-26, user-requested, not a plan step)
 

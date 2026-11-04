@@ -20,6 +20,7 @@ sections:
     - tests/SharpAudio.Api.Tests/MusicGeneratorTests.cs
     - tests/SharpAudio.Api.Tests/MusicModelCatalogTests.cs
     - tests/SharpAudio.Api.Tests/MusicResponseEncoderTests.cs
+    - tests/SharpAudio.Api.Tests/MelFrontendGoldenTests.cs
     - tests/SharpAudio.Api.Tests/MusicSamplerGoldenTests.cs
     - tests/SharpAudio.Api.Tests/MusicScheduleGoldenTests.cs
     - tests/SharpAudio.Api.Tests/MusicWorkerHandlerTests.cs
@@ -128,6 +129,14 @@ updated: 2026-11-04
   `MusicScheduleGoldenTests` and `MusicSamplerGoldenTests` assert the music schedule and the pingpong
   step against constants captured from `tools/music/spike_golden_values.py`; they need no ONNX, so they
   run unconditionally (see [Music golden tests](#music-golden-tests)).
+  `MelFrontendGoldenTests` asserts the shared log-mel frontend against SHA256 checksums captured from
+  `tools/diar/mel_reference.py` for deterministic ramp inputs, so it needs no ONNX model and no audio
+  fixture (the `unit-tests` container mounts neither `model-cache` nor `out_refs`). The reference
+  reproduces NeMo's `FilterbankFeatures` and the librosa Slaney mel filterbank, evaluating in double and
+  casting to float32 at the same points C# does, which is what makes the checksums exact rather than
+  approximate — including signed zero, where numpy's `np.maximum` can produce `-0.0` and `Math.Max`
+  produces `+0.0` (the reference canonicalises it with `+ 0.0`). See
+  [asr-engines.md](asr-engines.md#mel-frontend).
   `ModelCacheTests` uses a fake `IHttpClientFactory` that counts `CreateClient` calls, so the cache
   is exercised without network: a fully warm cache never builds a client, a partial download is not
   recorded as ensured and is retried, and a model ensured once is answered from memory even after

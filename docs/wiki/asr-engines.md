@@ -31,6 +31,9 @@ sections:
     - src/SharpAudio.Core/Services/NemotronVocabulary.cs
     - src/SharpAudio.Core/Services/NemotronLanguages.cs
     - src/SharpAudio.Core/Services/NemotronAsrTranscriber.cs
+  mel-frontend:
+    - src/SharpAudio.Core/Options/MelFrontendOptions.cs
+    - src/SharpAudio.Core/Services/MelSpectrogramExtractor.cs
   universal-audio-input-format-support:
     - src/SharpAudio.Core/Services/AudioFormatConverter.cs
     - src/SharpAudio.Core/Services/AudioDecoders/AudioDecoderRegistry.cs
@@ -210,6 +213,30 @@ tensor contract was recovered via a throwaway C# spike (`InferenceSession.InputM
    transcript. Fixed: default is now `101`; the model's own emitted `<xx-XX>` tag is surfaced as
    `DetectedLanguage` instead of being discarded. Full narrative:
    [ASR_IMPLEMENTATION_HISTORY.md#phase-10](../ASR_IMPLEMENTATION_HISTORY.md#phase-10--nemotron-auto-detect-language-fix).
+
+## Mel frontend
+`Options/MelFrontendOptions.cs` + `Services/MelSpectrogramExtractor.cs`: the shared 128-mel log-mel
+frontend (Slaney triangular filterbank with area normalization, radix-2 FFT, Hann window,
+pre-emphasis, `log_zero_guard` add-type guard) used by both ASR and diarization. One record holds
+the two framing conventions, which differ only in alignment:
+- `MelFrontendOptions.Sortformer` (NeMo `FilterbankFeatures`): frames centered (`n_fft/2` pad on
+  both sides), window left-aligned inside the FFT frame, `normalize: "NA"` so normalization is
+  skipped, `dither` is training-only hence absent in eval.
+- `MelFrontendOptions.Nemotron`: frames left-aligned with trailing pad, window centered within the
+  FFT frame, and left-context carries the previous chunk's raw non-emphasized tail so the first
+  sample of a chunk is emphasized against real prior audio.
+
+`FrameCount` is `samples / hop_length` (NeMo's `get_seq_len` reduces to this), `Process` is
+stateful across calls via `Reset()`, and the statics (`HannWindow`, `HzToMelSlaney`, `MelToHzSlaney`,
+`BuildMelFilterbank`) are what the golden tests assert against. Golden parity lives in
+[testing.md](testing.md#unit-tests) (`MelFrontendGoldenTests.cs`), checked against
+`tools/diar/mel_reference.py`; the reference mirrors C# dtype and rounding point-for-point, so the
+checksums are exact — including signed zero, where numpy's `np.maximum` can return `-0.0` while
+`Math.Max` returns `+0.0`.
+
+`Services/NemotronFeatureExtractor.cs` is now a caller of this frontend (it keeps only the mel frame
+cache for the encoder's lookback), so Nemotron's parity tests are unaffected: it calls the frontend
+with the `Nemotron` convention.
 
 ## Universal audio input format support
 `/v1/audio/transcriptions` doesn't assume WAV input: `Program.cs` calls

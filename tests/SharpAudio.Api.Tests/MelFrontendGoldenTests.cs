@@ -44,7 +44,7 @@ public sealed class MelFrontendGoldenTests
     public void Filterbank_matches_librosa_slaney_area_normalization()
     {
         var filterbank = MelSpectrogramExtractor.BuildMelFilterbank(128, 512, 16000);
-        Assert.Equal("24a008bcccde5a66", Checksum(filterbank));
+        Assert.Equal("254971941fad02cc", Checksum(filterbank));
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public sealed class MelFrontendGoldenTests
         var frames = extractor.Process(Ramp(6400));
 
         Assert.Equal(40, frames.Length);
-        Assert.Equal("f0a3edf38612b3da", Checksum(frames));
+        Assert.Equal("61461acc41370bd2", Checksum(frames));
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public sealed class MelFrontendGoldenTests
         var frames = extractor.Process(Ramp(6400));
 
         Assert.Equal(40, frames.Length);
-        Assert.Equal("2e792cc1a91db5d2", Checksum(frames));
+        Assert.Equal("789eee94931bfd43", Checksum(frames));
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public sealed class MelFrontendGoldenTests
         var first = extractor.Process(Ramp(3200));
         var second = extractor.Process(Ramp(3200, 65537));
 
-        Assert.Equal("dc2774e8cf6af899", Checksum(first.Concat(second)));
+        Assert.Equal("01d4a36f18d0242a", Checksum(first.Concat(second)));
     }
 
     [Fact]
@@ -86,14 +86,16 @@ public sealed class MelFrontendGoldenTests
         Assert.Equal(256, extractor.PadLength);
         Assert.Equal(6000, extractor.FrameCount(60 * 16000));
 
-        // NeMo left-aligns the window inside the FFT frame, so the window starts at index 0.
+        // NeMo left-aligns the window inside the FFT frame, so the window starts at index 0. A
+        // symmetric Hann window is zero at both ends, so check a mid-window sample.
         Assert.Equal(0.0f, extractor.Window[0]);
         Assert.Equal(0.0f, extractor.Window[400]);
-        Assert.NotEqual(0.0f, extractor.Window[1]);
+        Assert.NotEqual(0.0f, extractor.Window[200]);
 
         var nemotron = new MelSpectrogramExtractor(MelFrontendOptions.Nemotron);
         Assert.Equal(0.0f, nemotron.Window[0]);
-        Assert.NotEqual(0.0f, nemotron.Window[56]);
+        Assert.Equal(0.0f, nemotron.Window[56]);
+        Assert.NotEqual(0.0f, nemotron.Window[200]);
     }
 
     [Fact]

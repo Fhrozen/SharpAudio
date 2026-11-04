@@ -35,7 +35,8 @@ def filterbank():
         lower = (mel_hz[m] - freqs) * -1.0 / fdiff[m]
         upper = (mel_hz[m + 2] - freqs) / fdiff[m + 1]
         # C# stores the triangle as float32 first, then multiplies by the float32 enorm.
-        triangle = np.maximum(0, np.minimum(lower, upper)).astype(np.float32)
+        # C# Math.Max(0, -0.0) yields +0, so canonicalise the -0 that numpy's maximum can return.
+        triangle = (np.maximum(0.0, np.minimum(lower, upper)) + 0.0).astype(np.float32)
         enorm = np.float32(2.0 / (mel_hz[m + 2] - mel_hz[m]))
         weights[m] = (triangle * enorm).astype(np.float32)
     return weights
