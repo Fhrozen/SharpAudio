@@ -58,6 +58,6 @@ public class WorkerTaskOptionsTests
     {
         var options = new DiarWorkerOptions();
         Assert.True(options.MaxSendMessageBytes > options.MaxReceiveMessageBytes);
-        Assert.Equal(600, options.MaxDurationSeconds);
+        Assert.Equal(400, options.MaxDurationSeconds);
     }
 }

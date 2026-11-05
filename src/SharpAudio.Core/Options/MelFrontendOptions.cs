@@ -23,8 +23,9 @@ public sealed record MelFrontendOptions(
     bool CenterFrames = true,
     bool CenterWindow = false)
 {
-    /// <summary>Sortformer's contract: symmetric Hann, frames centered, window left-aligned.</summary>
-    public static MelFrontendOptions Sortformer { get; } = new();
+    /// <summary>Sortformer's contract: symmetric Hann, frames centered, window centered within the FFT
+    /// frame (NeMo's <c>torch.stft</c> places a shorter window centred inside the n_fft frame).</summary>
+    public static MelFrontendOptions Sortformer { get; } = new(CenterWindow: true);
 
     /// <summary>Nemotron's contract: frames left-aligned, window centered within the FFT frame.</summary>
     public static MelFrontendOptions Nemotron { get; } = new(CenterFrames: false, CenterWindow: true);

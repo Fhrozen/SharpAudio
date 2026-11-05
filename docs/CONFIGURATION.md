@@ -139,7 +139,7 @@ engine yet, so `Enabled` is always effectively `true` for them.
 | `DiarWorkerOptions__ExecutablePath` | `./worker-diar/SharpAudio.Worker.Diar` | Path to the diarization worker executable |
 | `DiarWorkerOptions__PortRangeStart` | `50351` | Starting port for the diarization worker's gRPC server |
 | `DiarWorkerOptions__StartupTimeoutSeconds` | `45` | Max time to wait for the diarization worker to print `READY:` |
-| `DiarWorkerOptions__MaxDurationSeconds` | `600` | Hard cap on the audio a single diarization request may cover |
+| `DiarWorkerOptions__MaxDurationSeconds` | `400` | Hard cap on the audio a single diarization request may cover; 400 s is the Sortformer graph's own positional embedding limit (5000 subsampled frames × 8 × 10 ms), not a policy choice |
 
 All four tasks share the inherited `IdleTimeoutSeconds` (60), `MaxPortAttempts` (100) and message
 size limits; the size limits are directional — music receives small prompts and returns audio, so

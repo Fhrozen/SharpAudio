@@ -34,12 +34,12 @@ def main():
     assert sr == 16000
     print("samples", len(x), "frames", len(x) // 160)
 
-    fe = mel_frames(peak_normalize(x), center_window=False)
+    fe = mel_frames(peak_normalize(x), center_window=True)
     raw = np.asarray(fe, dtype=np.float32).ravel().tobytes()
     print("fe", fe.shape, "checksum", hashlib.sha256(raw).hexdigest()[:16])
 
     probs = session.run(None, {"features": fe.T[np.newaxis],
-                               "features_length": np.array([fe.shape[1]], dtype=np.int64)})[0]
+                               "features_length": np.array([fe.shape[0]], dtype=np.int64)})[0]
     print("probs", probs.shape)
     print("mean per spk", np.round(probs[0].mean(axis=0), 6))
 

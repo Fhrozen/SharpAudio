@@ -20,7 +20,9 @@
 - Last completed step outside music: **10** (PnC frontend checkbox, gated engine golden test, wiki pass) —
   awaiting acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding
   the batch to `MaxLength` (see Gotchas).
-- Step 12 (diar mel frontend) is done and awaiting acceptance; **next step: 13** (`SortformerEngine`). Step 11
+- Steps 11 and 12 (diar export gate, shared mel frontend) are awaiting acceptance; **step 13**
+  (`SortformerEngine` + config reader + ORT seam + 400 s cap) is done and awaiting acceptance;
+  **next step: 14** (`DiarSegmenter` + `AssignSpeakers`). Step 11
   gate answered YES (2026-11-04) and the user chose to export locally and keep ONNX artifacts in
   `model-cache/` (untracked), so only the export tool and the golden constants are committed.
 - Re-review pass (2026-10-26, the 17 drift items): docs/wiki/plan/memory now agree with code. One real
@@ -112,18 +114,21 @@
 
 - `Options/MelFrontendOptions.cs` + `Services/MelSpectrogramExtractor.cs`: the shared 128-mel log-mel frontend
   (Slaney triangular filterbank with area normalization, radix-2 FFT, Hann window, preemphasis 0.97,
-  `log_zero_guard` add-type `2^-24`). Two conventions differ only in alignment: Sortformer centers frames
-  (`n_fft/2` pad both sides) and left-aligns the window inside the FFT frame; Nemotron left-aligns frames with
-  trailing pad and centers the window (offset `(nFft - winLength) / 2 = 56`), and carries the previous chunk's
-  raw non-emphasized tail as left context.
+  `log_zero_guard` add-type `2^-24`). Both conventions place the window **centred inside the FFT frame** at
+  offset `(nFft - winLength) / 2 = 56` (settled by brute-force offset search against `torch.stft` ground truth;
+  `fe.h`'s `stft_center_window = false` is a legacy default that `diar_pipeline.cpp` overrides to true). They
+  differ only in frame alignment: Sortformer centres frames (`n_fft/2` pad both sides), Nemotron left-aligns
+  frames with trailing pad and carries the previous chunk's raw non-emphasized tail as left context.
 - `FrameCount` is `samples / hop_length` (NeMo's `get_seq_len` reduces to this: 6000 frames for the 60 s
   fixture). `Process` is stateful across calls via `Reset()`. `normalize: "NA"` means normalization is skipped;
   `dither 1e-5` applies only when `training`, so eval mel is deterministic.
-- Golden reference `tools/diar/mel_reference.py` (untracked) mirrors C# dtype and rounding point-for-point, so
-  SHA256 checksums are exact, not approximate. Constants: filterbank `254971941fad02cc`, Sortformer ramp(6400)
-  `61461acc41370bd2`, Nemotron `789eee94931bfd43`, streamed `Ramp(3200)` + `Ramp(3200, 65537)`
+- Golden reference `tools/diar/mel_reference.py` mirrors C# dtype and rounding point-for-point, so
+  SHA256 checksums are exact, not approximate. Constants: filterbank `254971941fad02cc`, ramp(6400)
+  `789eee94931bfd43` for **both** conventions after `Reset()` (the centred-window correction superseded the
+  earlier Sortformer value `61461acc41370bd2`), Nemotron streamed `Ramp(3200)` + `Ramp(3200, 65537)`
   `01d4a36f18d0242a`. Librosa comparison max abs diff `3.725290298461914e-09` (float32 rounding only, 102 rows)
-  — the formula is identical.
+  — the formula is identical. NeMo computes in float32 tensors whereas the reference and C# accumulate in
+  double, so log-mel parity is ~1.5e-4 — accepted, and the graph goldens are asserted with tolerance.
 - **Signed zero gotcha**: the filterbank checksums differed while every cell matched, because numpy's
   `np.maximum(0, ...)` can return `-0.0` where C# `Math.Max(0, ...)` returns `+0.0`. The reference canonicalises
   with `+ 0.0`. A SHA256 golden must mirror dtype and rounding exactly, or be asserted with tolerance.
@@ -135,6 +140,50 @@
   in `docs/wiki/asr-engines.md`, `MelFrontendGoldenTests.cs` added to `docs/wiki/testing.md`.
 - Gotcha: `./tests/run-tests.sh build` runs the compose `build` service, not the `unit-tests` image — new test
   files need `docker compose -f docker-compose.test.yml build unit-tests` before `./tests/run-tests.sh unit`.
+
+### Step 13 Sortformer engine (2026-11-05, awaiting acceptance)
+
+- `Services/Diar/SortformerEngine.cs` (frontend + peak normalization + cap) and
+  `Services/Diar/OnnxSortformerPredictor.cs` (the ORT seam, `ISortformerPredictor` so unit tests can use a fake
+  graph). `SortformerModelConfig` + `SortformerConfigReader` read the checkpoint's embedded
+  `model_config.yaml` without a YAML dependency, only from the blocks that own each key (`preprocessor`,
+  `encoder`, `sortformer_modules`) — `train_ds` duplicates `window_stride`/`subsampling_factor` with different
+  values, so block ownership matters. `preemph` is absent from the checkpoint config, so the reader defaults it
+  to NeMo's 0.97.
+- Cap decision applied: `DiarWorkerOptions.MaxDurationSeconds` = **400** (the graph's own `pos_emb_max_len`
+  limit, 5000 x 8 x 10 ms), not the plan's 600. `Probs` throws a clear `InvalidOperationException` naming the
+  frame count, the limit and the seconds. ORT happily runs 5001 frames, so the cap must be enforced in C#.
+- Peak normalization matches NeMo's offline path bit-for-bit: `scale = 1f / (max + 1e-3f)` computed in float32
+  (`np.float32(1.0) / (np.float32(max) + np.float32(1e-3))` in the reference), applied once.
+- `IntraOpNumThreads = 1` is pinned (same as `StableAudioEngine`): a thread sweep on the fixture gave
+  `d941ce4fe2400257` at 1 and 2 threads, `2169f3d84319fa60` at 4, `5979fb1d6f8ebcdb` at 8/16 — the container's
+  `cpus: "12"` is a quota, not a thread cap, so ORT still spawns 16 intra-op threads. In Python the pin must be
+  set on `SessionOptions` **before** creating the session (`InferenceSession` has no
+  `set_intra_op_num_threads`).
+- Mel golden recaptured for the centred window: ramp(6400) `789eee94931bfd43` (Sortformer == Nemotron for a
+  single `Process` call after `Reset()`). Fixture: raw samples `96858fdcf0c8854f` (960000), raw centred mel
+  `3d38dcb01e34c13c`, peak mel `78d2ab872f5ce69a` (6000 x 128) with peak scale `15.10207462310791`, probs
+  `d941ce4fe2400257` at threads=1, shape (1,750,4), per-speaker means `0.265323, 0.257255, 0.108369, 0.000717`
+  (maxdiff 8.94e-7 vs the torch golden). Two smaller goldens: peak ramp(3200) samples `7e87d04dbb6a403c`
+  (scale `2.01200795173645`), its mel `ffffb4f51b06cc09` (20 x 128) → **2** output frames (not 5 — 3200/160=20,
+  20/8=2); transposed 64x128 graph golden `383fc26fbf6e8edd` (1,8,4), means `0.207212672, 0.000944268,
+  0.000000481, 0.000000037` — the earlier `b668d247e0e43642` was computed on an untransposed layout and is wrong.
+- Mel parity must be a pure-arithmetic golden **unit** test (the unit image mounts only `test-results`), and
+  graph parity can only be a **gated integration** test (`DiarModelGate` on `DIAR_MODEL_DIR` +
+  `DIAR_TEST_WAV`, added to the `integration-tests` service as `${VAR:-}`; gate values must be container
+  mount paths, e.g. `/cache/diar-checkpoint` and `/refs/NeMo-Speech.cpp/test_files/diar/ami_en2002d_2132.wav`).
+- Per-speaker means must be compared against rounded values (tolerance 6): float summation order moves the last
+  digit (0.265322834 vs 0.265322).
+- Test counts: **367 unit tests (367 pass)**, integration **67** — gate off 29 pass / 38 skip, gate on
+  **31 pass / 36 skip** (both new Sortformer tests pass). Wiki check 278 mapped files, passes. Frontend
+  typecheck + build pass, build clean.
+- Wiki: new `## Model config` and `## Sortformer engine` sections in `docs/wiki/diarization.md` (with
+  `sections:` entries for the four new files), `sortformer-golden-tests` + heading in `docs/wiki/testing.md`,
+  `asr-engines.md` Sortformer framing corrected to the centred window, `docs/CONFIGURATION.md` row shows 400 s.
+- Nothing committed yet for step 13. Housekeeping still open: `tools/diar/` has 23 throwaway `probe_*.py`
+  files committed in `308b39f` (27 tracked total), which conflicts with the "only the export tool + golden
+  constants get committed" decision — the user has not answered whether to drop them (`tools/pnc/` holds ~70
+  spike/probe files, so it may be repo convention).
 
 ### Frontend (2026-10-26, user-requested, not a plan step)
 
@@ -669,4 +718,5 @@
 | 38 | 2026-10-25 | ffmpeg-free decoder unit tests (23, full suite 268/268): sniffer dispatch table, mono/16-bit output contract, fast-path `Assert.Same`, fallback skipped when ffmpeg is missing, unsupported/corrupt errors, flag selection. Real integration bug found and fixed: `-f m4a` is not a known output format (muxer is `ipod`) and `ipod`/`mp4` cannot write to `pipe:1` (must rewrite `moov` at the end), so the test encoder maps `m4a -> ipod` and writes to a temp file with `-y`; 6/6 now pass inside `Dockerfile.tests` | tests/SharpAudio.Api.Tests/AudioDecoderTests.cs, tests/SharpAudio.Api.IntegrationTests/AudioFormatConverterTests.cs, tests/SharpAudio.Api.IntegrationTests/Support/FfmpegTestEncoder.cs, docs/wiki/testing.md |
 | 39 | 2026-10-25 | Documentation pass: wiki sections for the decoder registry, the minimal ffmpeg stage and measured sizes, the ffmpeg-free unit tests and the muxer/pipe fix; `docs/API.md` request field, `docs/CONFIGURATION.md` decoder env vars, `docs/TROUBLESHOOTING.md` gotchas, Swagger text; headers regenerated and `wiki-check.sh` run | docs/wiki/{asr-engines,docker-packaging,testing}.md, docs/API.md, docs/CONFIGURATION.md, docs/TROUBLESHOOTING.md, src/SharpAudio.Api/Program.cs, docs/plans/FEATURES_PLAN.md, docs/plans/FEATURES_MEMORY.md |
 | 28 | 2026-11-03 | Multilingual PnC tokenizer: the plan's "xlm-roberta BPE" premise was wrong — the asset is a unigram SentencePiece model (`vocab_type: 2`, `tokenizer.json` `model` has only `unk_id` + `vocab`, no merges), so segmentation was already at parity with the step 7 DP. The gap was normalization, read from the rule table embedded in `sp.model` (NormalizerSpec field 3, `nmt_nfkc`, 237,539 bytes = 177,152-byte darts trie / 44,288 units + 60,383-byte null-delimited block). New `SentencePieceNormalizer` (leftmost-longest over UTF-8 bytes, one Unicode character consumed when no rule matches, space-run collapse + trim, identity fallback when the spec carries no table, reference-equivalent trie validation at construction) — 0 mismatches on 1,112,144 strings. Reader returns pieces + normalizer, tokenizer takes an optional normalizer, `PncEnginePool` unchanged. 11 unit tests (345 total), gated golden test 3 facts + 25 cases (65 integration). Plan step 28 wording corrected, wiki pnc/testing sections updated. | src/SharpAudio.Core/Services/Pnc/{SentencePieceNormalizer,SentencePieceModelReader,UnigramSentencePieceTokenizer}.cs, tests/SharpAudio.Api.Tests/SentencePieceNormalizerTests.cs, tests/SharpAudio.Api.IntegrationTests/{PncMultilingualTokenizerGoldenTests.cs,Support/PncModelTestGate.cs}, docker-compose.test.yml, tools/pnc/{spec_fields,facts,verify_trie,fixture_final,fixture_emit,parity_check,fixture_check2,word_groups,emit_golden_cs,ctl_parts,hf_golden}.py, docs/wiki/{pnc,testing}.md, docs/plans/{FEATURES_PLAN,FEATURES_MEMORY}.md |
+| 13 | 2026-11-05 | `SortformerEngine` + `OnnxSortformerPredictor` (ORT seam behind `ISortformerPredictor`), `SortformerModelConfig` + block-owning YAML reader (preemphasis default 0.97), peak normalization in float32, `IntraOpNumThreads = 1`, 400 s graph cap with a clear error (user decision, replaces the plan's 600). Mel golden recaptured for the centred window (`789eee94931bfd43`), graph goldens `d941ce4fe2400257` (fixture) and `383fc26fbf6e8edd` (transposed 64x128); mel parity as a pure-arithmetic unit golden, graph parity as a gated integration test (`DiarModelGate`, `DIAR_MODEL_DIR`/`DIAR_TEST_WAV` added to the compose service). Unit **367/367**, integration gate on **31 pass / 36 skip**, wiki check 278 files. Wiki: `diarization.md` Model config + Sortformer engine, `testing.md` Sortformer golden tests, `asr-engines.md` centred-window framing, `CONFIGURATION.md` 400 s. Not committed | src/SharpAudio.Core/Services/Diar/{SortformerEngine,OnnxSortformerPredictor,SortformerModelConfig,SortformerConfigReader}.cs, src/SharpAudio.Core/Options/{MelFrontendOptions,DiarWorkerOptions}.cs, tests/SharpAudio.Api.Tests/{SortformerEngineTests,SortformerConfigReaderTests,MelFrontendGoldenTests}.cs, tests/SharpAudio.Api.IntegrationTests/{SortformerEngineGoldenTests,Support/DiarModelGate}.cs, docker-compose.test.yml, docs/wiki/{diarization,testing,asr-engines}.md, docs/{CONFIGURATION}.md, docs/plans/{FEATURES_PLAN,FEATURES_MEMORY}.md |
 | RR | 2026-10-26 | Re-review pass over the 17 drift items: doc corrections across the wiki plus `API`/`CONFIGURATION`/`TROUBLESHOOTING`/`LLM_WIKI`/`TEXT_SANITIZATION` (sniffer whole-magic-block rule, error contract, AMR as ffmpeg-only, `AUDIO_DECODER_FALLBACK` default Managed, `VadOptions` table, measured image sizes, moved paths), code fixes (worker liveness on a released handle + deterministic test, unused `using` in `NaudioDecoder`, benchmark `Options` pin, `Program.cs` indentation), `.dockerignore` fixture negation, Dockerfile size comment. Then the AAC gate: `CanDecode` reads `sampling_frequency_index` from the `esds` descriptor and declines out-of-table rates so the registry can fall back, plus three unit tests (gate, registry fallback, decode-time `NotSupportedException`) built on a spec-correct in-memory MP4. Closed the only integration failure: **Passed 29 / Failed 0 / Skipped 18**, unit **274/274**, wiki check 229 files, build clean. Scratch `tmp_probe/` deleted. Nothing committed, so wiki rule 3 still compares `updated:` against the last commit date. | src/SharpAudio.Core/Services/AudioDecoders/{EggEncoderDecoder,NaudioDecoder}.cs, src/SharpAudio.Core/Options/AudioDecoderOptions.cs, src/SharpAudio.Core/Services/WorkerProcessManager.cs, tests/SharpAudio.Api.Tests/{AudioDecoderTests,WorkerProcessManagerTests}.cs, .dockerignore, Dockerfile, docs/{API,CONFIGURATION,TROUBLESHOOTING,LLM_WIKI,TEXT_SANITIZATION}.md, docs/wiki/{asr-engines,backend-architecture,frontend,pnc,testing}.md, docs/plans/{FEATURES_PLAN,FEATURES_MEMORY}.md |

@@ -46,6 +46,8 @@ services:
       PNC_MODEL_DIR: ${PNC_MODEL_DIR:-}
       PNC_MULTILINGUAL_MODEL: ${PNC_MULTILINGUAL_MODEL:-}
       MUSIC_MODEL_DIR: ${MUSIC_MODEL_DIR:-}
+      DIAR_MODEL_DIR: ${DIAR_MODEL_DIR:-}
+      DIAR_TEST_WAV: ${DIAR_TEST_WAV:-}
     volumes:
       - ./model-cache:/cache
       - ./assets:/app/assets:ro

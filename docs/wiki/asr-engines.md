@@ -74,7 +74,7 @@ sections:
     - src/SharpAudio.Core/Models/TokenTiming.cs
     - src/SharpAudio.Core/Services/WordTimingBuilder.cs
     - src/SharpAudio.Core/Services/WordTimingMapping.cs
-updated: 2026-11-04
+updated: 2026-11-05
 ---
 
 # SharpAudio Wiki — ASR Engines (Whisper + Nemotron)
@@ -220,8 +220,11 @@ frontend (Slaney triangular filterbank with area normalization, radix-2 FFT, Han
 pre-emphasis, `log_zero_guard` add-type guard) used by both ASR and diarization. One record holds
 the two framing conventions, which differ only in alignment:
 - `MelFrontendOptions.Sortformer` (NeMo `FilterbankFeatures`): frames centered (`n_fft/2` pad on
-  both sides), window left-aligned inside the FFT frame, `normalize: "NA"` so normalization is
-  skipped, `dither` is training-only hence absent in eval.
+  both sides), window centered inside the FFT frame — `torch.stft` places a shorter window centred in
+  the `n_fft` frame, at offset `(n_fft - win_length) / 2` = 56 — symmetric (non-periodic) Hann,
+  `normalize: "NA"` so normalization is skipped, `dither` is training-only hence absent in eval.
+  Diarization's own copy of these values lives in `SortformerModelConfig`, read from the checkpoint
+  (see [diarization.md](diarization.md#model-config)).
 - `MelFrontendOptions.Nemotron`: frames left-aligned with trailing pad, window centered within the
   FFT frame, and left-context carries the previous chunk's raw non-emphasized tail so the first
   sample of a chunk is emphasized against real prior audio.

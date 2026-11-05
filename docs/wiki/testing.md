@@ -39,6 +39,8 @@ sections:
     - tests/SharpAudio.Api.Tests/ServerModeTests.cs
     - tests/SharpAudio.Api.Tests/SherpaOnnxTtsSynthesizerTests.cs
     - tests/SharpAudio.Api.Tests/SileroVadGateTests.cs
+    - tests/SharpAudio.Api.Tests/SortformerConfigReaderTests.cs
+    - tests/SharpAudio.Api.Tests/SortformerEngineTests.cs
     - tests/SharpAudio.Api.Tests/SileroVadProbabilitiesTests.cs
     - tests/SharpAudio.Api.Tests/SingleActiveEnginePoolTests.cs
     - tests/SharpAudio.Api.Tests/SpeechEndpointTests.cs
@@ -71,6 +73,7 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/Support/MusicModelGate.cs
     - tests/SharpAudio.Api.IntegrationTests/SharpAudio.Api.IntegrationTests.csproj
     - tests/SharpAudio.Api.IntegrationTests/Support/AsrTestCorpus.cs
+    - tests/SharpAudio.Api.IntegrationTests/Support/DiarModelGate.cs
     - tests/SharpAudio.Api.IntegrationTests/Support/FfmpegTestEncoder.cs
     - tests/SharpAudio.Api.IntegrationTests/Support/FfmpegTestGate.cs
     - tests/SharpAudio.Api.IntegrationTests/Support/PncModelTestGate.cs
@@ -93,9 +96,11 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/StableAudioEngineGoldenTests.cs
   gemma-bpe-tokenizer-golden-test:
     - tests/SharpAudio.Api.IntegrationTests/GemmaBpeTokenizerGoldenTests.cs
+  sortformer-golden-tests:
+    - tests/SharpAudio.Api.IntegrationTests/SortformerEngineGoldenTests.cs
   running-tests:
     - tests/run-tests.sh
-updated: 2026-11-04
+updated: 2026-11-05
 ---
 
 # SharpAudio Wiki — Testing
@@ -366,6 +371,18 @@ lowest-rank merge applying to every occurrence. Gated by `Support/MusicModelGate
 `MUSIC_MODEL_DIR`, so `tokenizer.json` is not committed. Only samples where the reference and plain
 greedy BPE agree are asserted; they diverge on input already made of vocab pieces, which cannot occur
 in a prompt. See [docs/wiki/music.md](music.md#tokenizer).
+
+## Sortformer golden tests
+
+`tests/SharpAudio.Api.IntegrationTests/SortformerEngineGoldenTests.cs` asserts the engine's own frontend
+and graph path against the 60 s AMI fixture, gated by `Support/DiarModelGate.cs` through `DIAR_MODEL_DIR`
+and `DIAR_TEST_WAV` so nothing is committed. The frontend checksum is exact against
+`tools/diar/mel_reference.py`; the graph checksum is approximate because NeMo accumulates the filterbank
+in float32 tensors while the reference and C# accumulate in double, which leaves ~1e-6 on the
+probabilities. Both are captured with `IntraOpNumThreads = 1`, so the committed constants are
+reproducible from C#. The second case feeds a ramp mel through the predictor to prove the transpose and
+that `features_length` is the frame count rather than the band count. See
+[docs/wiki/diarization.md](diarization.md#sortformer-engine).
 
 ## ModelCache concurrent-download race
 `ModelCache.EnsureModelAsync` serializes per-model downloads via a

@@ -19,6 +19,7 @@ public sealed class DiarWorkerOptions : WorkerTaskOptions
     }
 
     /// <summary>How long an audio may be before a diarization request is rejected. Sortformer is run
-    /// as a single forward pass, so cost grows with length.</summary>
-    public double MaxDurationSeconds { get; set; } = 600;
+    /// as a single forward pass, so cost grows with length. 400 s is not a policy choice: it is the
+    /// graph's own positional embedding limit, 5000 subsampled frames at 80 ms.</summary>
+    public double MaxDurationSeconds { get; set; } = 400;
 }

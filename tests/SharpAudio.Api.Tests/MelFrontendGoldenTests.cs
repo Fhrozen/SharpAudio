@@ -54,7 +54,7 @@ public sealed class MelFrontendGoldenTests
         var frames = extractor.Process(Ramp(6400));
 
         Assert.Equal(40, frames.Length);
-        Assert.Equal("61461acc41370bd2", Checksum(frames));
+        Assert.Equal("789eee94931bfd43", Checksum(frames));
     }
 
     [Fact]
@@ -79,6 +79,17 @@ public sealed class MelFrontendGoldenTests
     }
 
     [Fact]
+    public void Centered_frames_pad_zeros_instead_of_carrying_context()
+    {
+        var extractor = new MelSpectrogramExtractor(MelFrontendOptions.Sortformer);
+
+        var first = extractor.Process(Ramp(3200));
+        var second = extractor.Process(Ramp(3200, 65537));
+
+        Assert.Equal("c60e9b2431faf60a", Checksum(first.Concat(second)));
+    }
+
+    [Fact]
     public void Centered_frames_pad_half_an_fft_on_both_sides()
     {
         var extractor = new MelSpectrogramExtractor(MelFrontendOptions.Sortformer);
@@ -86,11 +97,12 @@ public sealed class MelFrontendGoldenTests
         Assert.Equal(256, extractor.PadLength);
         Assert.Equal(6000, extractor.FrameCount(60 * 16000));
 
-        // NeMo left-aligns the window inside the FFT frame, so the window starts at index 0. A
-        // symmetric Hann window is zero at both ends, so check a mid-window sample.
+        // torch.stft places a shorter window centred inside the FFT frame, so the window occupies
+        // 56..455. A symmetric Hann window is zero at both ends, so check a mid-window sample.
         Assert.Equal(0.0f, extractor.Window[0]);
-        Assert.Equal(0.0f, extractor.Window[400]);
-        Assert.NotEqual(0.0f, extractor.Window[200]);
+        Assert.Equal(0.0f, extractor.Window[56]);
+        Assert.Equal(0.0f, extractor.Window[456]);
+        Assert.NotEqual(0.0f, extractor.Window[256]);
 
         var nemotron = new MelSpectrogramExtractor(MelFrontendOptions.Nemotron);
         Assert.Equal(0.0f, nemotron.Window[0]);

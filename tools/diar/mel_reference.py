@@ -118,7 +118,7 @@ if __name__ == "__main__":
     print("filterbank vs librosa max diff", float(np.abs(librosa.filters.mel(sr=SR, n_fft=NFFT, n_mels=NMELS, fmin=0.0, fmax=SR / 2.0, norm="slaney") - filterbank()).max()))
 
     x = ramp(6400)
-    sortformer = mel_frames(x, center_window=False)
+    sortformer = mel_frames(x, center_window=True)
     nemotron = mel_frames(x, center_window=True)
     print("frames", sortformer.shape[0])
     print("sortformer", checksum(sortformer), stats(sortformer))
