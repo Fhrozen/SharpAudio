@@ -9,6 +9,7 @@ sections:
     - tests/SharpAudio.Api.Tests/AsrTranscriberRouterTests.cs
     - tests/SharpAudio.Api.Tests/AudioDecoderTests.cs
     - tests/SharpAudio.Api.Tests/ByteRingBufferTests.cs
+    - tests/SharpAudio.Api.Tests/DiarSegmenterTests.cs
     - tests/SharpAudio.Api.Tests/EnginePoolTests.cs
     - tests/SharpAudio.Api.Tests/IdleTrackingAggregateTests.cs
     - tests/SharpAudio.Api.Tests/KokoroMetadataTests.cs
@@ -98,6 +99,7 @@ sections:
     - tests/SharpAudio.Api.IntegrationTests/GemmaBpeTokenizerGoldenTests.cs
   sortformer-golden-tests:
     - tests/SharpAudio.Api.IntegrationTests/SortformerEngineGoldenTests.cs
+    - tests/SharpAudio.Api.IntegrationTests/DiarSegmenterGoldenTests.cs
   running-tests:
     - tests/run-tests.sh
 updated: 2026-11-05
@@ -123,7 +125,9 @@ updated: 2026-11-05
   `SileroVadProbabilitiesTests` asserts whole-buffer and streaming agree through a fake engine —
   engine-level probability tests would need `silero_vad.onnx` and are gated. `VadSegmenterTests`
   covers the pure hysteresis/padding/gap-merge/min-duration policy with hand-written probability
-  lists, so no weights are needed. `VadEndpointerTests` covers the pure trailing-silence policy
+  lists, so no weights are needed. `DiarSegmenterTests` covers the per-speaker column loop, the end clamp to
+  the audio duration, the mean-argmax rule (including ties and out-of-window ranges) and `AssignSpeakers`
+  with hand-written probability rows, so no weights are needed. `VadEndpointerTests` covers the pure trailing-silence policy
   (fires once per silence run, re-arms only when speech advances, `Force`, per-request override,
   `Reset`) with hand-written timelines. `SileroVadGateTests` additionally covers `LastChunkHadSpeech`, the
   per-chunk decision the streaming session feeds to the endpointer. `VadSpanTranscriberTests` covers span slicing, timestamp
@@ -381,8 +385,17 @@ and `DIAR_TEST_WAV` so nothing is committed. The frontend checksum is exact agai
 in float32 tensors while the reference and C# accumulate in double, which leaves ~1e-6 on the
 probabilities. Both are captured with `IntraOpNumThreads = 1`, so the committed constants are
 reproducible from C#. The second case feeds a ramp mel through the predictor to prove the transpose and
-that `features_length` is the frame count rather than the band count. See
-[docs/wiki/diarization.md](diarization.md#sortformer-engine).
+that `features_length` is the frame count rather than the band count.
+
+`tests/SharpAudio.Api.IntegrationTests/DiarSegmenterGoldenTests.cs` runs the same gated fixture through the
+segmenter. The 23-segment checksum is exact rather than approximate: the probabilities differ from NeMo's
+torch run by ~1e-6, but every boundary sits far from the onset/offset thresholds, so the same segments
+survive. The checksum is built with `F9` and `CultureInfo.InvariantCulture` so it is byte-identical to the
+reference script that produced it. The second case asserts the mean-argmax speaker list, which is *not* a
+no-op on the segmenter's own output — two short overlaps are reassigned to the speaker that dominates the
+mean over the padded span. The reference transcript in `test_files/diar/ami_en2002d_2132.json` is not
+asserted against, since the model's turn-taking differs from the human annotation on those overlaps. See
+[docs/wiki/diarization.md](diarization.md#segmentation).
 
 ## ModelCache concurrent-download race
 `ModelCache.EnsureModelAsync` serializes per-model downloads via a

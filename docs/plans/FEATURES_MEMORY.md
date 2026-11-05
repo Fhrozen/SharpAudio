@@ -21,8 +21,10 @@
   awaiting acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding
   the batch to `MaxLength` (see Gotchas).
 - Steps 11 and 12 (diar export gate, shared mel frontend) are awaiting acceptance; **step 13**
-  (`SortformerEngine` + config reader + ORT seam + 400 s cap) is done and awaiting acceptance;
-  **next step: 14** (`DiarSegmenter` + `AssignSpeakers`). Step 11
+  (`SortformerEngine` + config reader + ORT seam + 400 s cap) and **step 14** (`DiarSegmenter` +
+  `AssignSpeakers`, per-speaker `VadSegmenter` reuse, end clamp for NeMo parity, mean-argmax) are done and
+  awaiting acceptance; **next step: 15** (`diarize` form field, `Speaker` on `TranscriptionSegment`, proto +
+  worker, force segments when `diarize=true`). Step 11
   gate answered YES (2026-11-04) and the user chose to export locally and keep ONNX artifacts in
   `model-cache/` (untracked), so only the export tool and the golden constants are committed.
 - Re-review pass (2026-10-26, the 17 drift items): docs/wiki/plan/memory now agree with code. One real
@@ -184,6 +186,39 @@
   files committed in `308b39f` (27 tracked total), which conflicts with the "only the export tool + golden
   constants get committed" decision — the user has not answered whether to drop them (`tools/pnc/` holds ~70
   spike/probe files, so it may be repo convention).
+
+### Step 14 DiarSegmenter + AssignSpeakers (2026-11-05, awaiting acceptance)
+
+- `Options/DiarSegmentationOptions.cs` (onset 0.641, offset 0.561, padOnset 229 ms, padOffset 79 ms,
+  minDurationOff 296 ms, minDurationOn 511 ms) + `Services/Diar/DiarSegmenter.cs`. The segmenter runs each
+  speaker column through the existing `VadSegmenter` with `options.ToVadOptions()`; `ToVadOptions()` exists
+  because `VadOptions.WithOverrides` only copies onset/offset, so the other four fields need a full build.
+- **Design decision**: `VadSegmenter` does not clamp a padded end to the audio duration (correct for ASR),
+  but NeMo's `diar_segments_from_probs` clamps to `total`, which also makes a span active at the end finish
+  at `total` rather than `total + padOffset`. `DiarSegmenter` applies `Math.Min(span.End, totalSeconds)` on
+  top of the shared segmenter for NeMo parity, and `VadSegmenter` is left unchanged for ASR.
+- Ordering note: `VadSegmenter` is binarize -> pad -> merge gaps < minOff -> drop < minOn (pyannote order).
+  NeMo's postproc config sets `filter_speech_first = 1.0`, i.e. minOn before merge. Agrees on the fixture;
+  documented as a divergence rather than patched.
+- `AssignSpeakers` re-derives the speaker as the argmax of the double mean over the covered frames, first
+  speaker wins ties, -1 when no frames. It is **not** a no-op on the segmenter's own output: on the fixture
+  segment 9 (33.691-34.319, built from speaker 2's column) and segment 22 (59.451-60.0, speaker 2) are
+  reassigned to speaker 1 because speaker 1 dominates the mean over the padded span. The first draft of the
+  golden test asserted no-op and failed at position 9 — that assertion was wrong, not the code.
+- Golden values (exact C# millisecond arithmetic, SHA256 first 16 hex over newline-joined rows): 23 segments,
+  triples `caf8708ec9a20a9f`, speakers `922e7d14c9de95cd`. First segment 0.651/2.079/0; last two
+  57.371/60.0/1 and 59.451/60.0/2 (clamped). Unclamped variant would be `ac10c10cc66ffdf5` (differs only in
+  those two ends, 60.079 vs 60.0). Per-speaker raw spans before merge/filter: spk0 5, spk1 10, spk2 12, spk3 0;
+  frames above onset 191/191/69/0; per-speaker max prob 0.9971/0.9898/0.9909/0.0194.
+- Checksum format gotcha: the golden test must format with `F9` + `CultureInfo.InvariantCulture` to be
+  byte-identical to the Python reference (`%.9f`); C#'s `R` format does not match.
+- Test counts: **378 unit tests (378 pass)** — 11 new `DiarSegmenterTests`. Integration **69**: gate off
+  29 pass / 40 skip, gate on **33 pass / 36 skip** (both new golden tests pass). Wiki check **282 mapped
+  files**, passes. Build clean.
+- Wiki: `## Segmentation` section in `docs/wiki/diarization.md` (thresholds, pyannote order, the clamp
+  difference, mean-argmax), `DiarSegmenterTests.cs` added to `testing.md#unit-tests` and
+  `DiarSegmenterGoldenTests.cs` to `testing.md#sortformer-golden-tests`, intro line updated.
+- Nothing committed yet for steps 13 or 14.
 
 ### Frontend (2026-10-26, user-requested, not a plan step)
 
@@ -719,4 +754,5 @@
 | 39 | 2026-10-25 | Documentation pass: wiki sections for the decoder registry, the minimal ffmpeg stage and measured sizes, the ffmpeg-free unit tests and the muxer/pipe fix; `docs/API.md` request field, `docs/CONFIGURATION.md` decoder env vars, `docs/TROUBLESHOOTING.md` gotchas, Swagger text; headers regenerated and `wiki-check.sh` run | docs/wiki/{asr-engines,docker-packaging,testing}.md, docs/API.md, docs/CONFIGURATION.md, docs/TROUBLESHOOTING.md, src/SharpAudio.Api/Program.cs, docs/plans/FEATURES_PLAN.md, docs/plans/FEATURES_MEMORY.md |
 | 28 | 2026-11-03 | Multilingual PnC tokenizer: the plan's "xlm-roberta BPE" premise was wrong — the asset is a unigram SentencePiece model (`vocab_type: 2`, `tokenizer.json` `model` has only `unk_id` + `vocab`, no merges), so segmentation was already at parity with the step 7 DP. The gap was normalization, read from the rule table embedded in `sp.model` (NormalizerSpec field 3, `nmt_nfkc`, 237,539 bytes = 177,152-byte darts trie / 44,288 units + 60,383-byte null-delimited block). New `SentencePieceNormalizer` (leftmost-longest over UTF-8 bytes, one Unicode character consumed when no rule matches, space-run collapse + trim, identity fallback when the spec carries no table, reference-equivalent trie validation at construction) — 0 mismatches on 1,112,144 strings. Reader returns pieces + normalizer, tokenizer takes an optional normalizer, `PncEnginePool` unchanged. 11 unit tests (345 total), gated golden test 3 facts + 25 cases (65 integration). Plan step 28 wording corrected, wiki pnc/testing sections updated. | src/SharpAudio.Core/Services/Pnc/{SentencePieceNormalizer,SentencePieceModelReader,UnigramSentencePieceTokenizer}.cs, tests/SharpAudio.Api.Tests/SentencePieceNormalizerTests.cs, tests/SharpAudio.Api.IntegrationTests/{PncMultilingualTokenizerGoldenTests.cs,Support/PncModelTestGate.cs}, docker-compose.test.yml, tools/pnc/{spec_fields,facts,verify_trie,fixture_final,fixture_emit,parity_check,fixture_check2,word_groups,emit_golden_cs,ctl_parts,hf_golden}.py, docs/wiki/{pnc,testing}.md, docs/plans/{FEATURES_PLAN,FEATURES_MEMORY}.md |
 | 13 | 2026-11-05 | `SortformerEngine` + `OnnxSortformerPredictor` (ORT seam behind `ISortformerPredictor`), `SortformerModelConfig` + block-owning YAML reader (preemphasis default 0.97), peak normalization in float32, `IntraOpNumThreads = 1`, 400 s graph cap with a clear error (user decision, replaces the plan's 600). Mel golden recaptured for the centred window (`789eee94931bfd43`), graph goldens `d941ce4fe2400257` (fixture) and `383fc26fbf6e8edd` (transposed 64x128); mel parity as a pure-arithmetic unit golden, graph parity as a gated integration test (`DiarModelGate`, `DIAR_MODEL_DIR`/`DIAR_TEST_WAV` added to the compose service). Unit **367/367**, integration gate on **31 pass / 36 skip**, wiki check 278 files. Wiki: `diarization.md` Model config + Sortformer engine, `testing.md` Sortformer golden tests, `asr-engines.md` centred-window framing, `CONFIGURATION.md` 400 s. Not committed | src/SharpAudio.Core/Services/Diar/{SortformerEngine,OnnxSortformerPredictor,SortformerModelConfig,SortformerConfigReader}.cs, src/SharpAudio.Core/Options/{MelFrontendOptions,DiarWorkerOptions}.cs, tests/SharpAudio.Api.Tests/{SortformerEngineTests,SortformerConfigReaderTests,MelFrontendGoldenTests}.cs, tests/SharpAudio.Api.IntegrationTests/{SortformerEngineGoldenTests,Support/DiarModelGate}.cs, docker-compose.test.yml, docs/wiki/{diarization,testing,asr-engines}.md, docs/{CONFIGURATION}.md, docs/plans/{FEATURES_PLAN,FEATURES_MEMORY}.md |
+| 14 | 2026-11-05 | `DiarSegmenter` (per-speaker column through the existing `VadSegmenter` with `DiarSegmentationOptions`, which needs `ToVadOptions()` because `WithOverrides` only copies onset/offset) + pure `AssignSpeakers` mean-argmax over the covered frames, first speaker wins ties, -1 with no frames. NeMo parity clamp applied on top of the shared segmenter (`Math.Min(span.End, totalSeconds)`) so a trailing open span ends at the duration, not duration + padOffset; `VadSegmenter` left unchanged for ASR. pyannote merge-then-filter order kept, NeMo's `filter_speech_first = 1.0` divergence documented. Golden: 23 segments `caf8708ec9a20a9f`, speakers `922e7d14c9de95cd` (mean-argmax reassigns two short overlaps, so it is not a no-op). Checksum must use `F9` + InvariantCulture to match the Python `%.9f` reference. Unit **378/378** (+11), integration gate on **33 pass / 36 skip**, gate off 29/40, wiki check 282 files. Not committed | src/SharpAudio.Core/{Options/DiarSegmentationOptions.cs,Services/Diar/DiarSegmenter.cs}, tests/SharpAudio.Api.Tests/DiarSegmenterTests.cs, tests/SharpAudio.Api.IntegrationTests/DiarSegmenterGoldenTests.cs, docs/wiki/{diarization,testing}.md, docs/plans/{FEATURES_PLAN,FEATURES_MEMORY}.md |
 | RR | 2026-10-26 | Re-review pass over the 17 drift items: doc corrections across the wiki plus `API`/`CONFIGURATION`/`TROUBLESHOOTING`/`LLM_WIKI`/`TEXT_SANITIZATION` (sniffer whole-magic-block rule, error contract, AMR as ffmpeg-only, `AUDIO_DECODER_FALLBACK` default Managed, `VadOptions` table, measured image sizes, moved paths), code fixes (worker liveness on a released handle + deterministic test, unused `using` in `NaudioDecoder`, benchmark `Options` pin, `Program.cs` indentation), `.dockerignore` fixture negation, Dockerfile size comment. Then the AAC gate: `CanDecode` reads `sampling_frequency_index` from the `esds` descriptor and declines out-of-table rates so the registry can fall back, plus three unit tests (gate, registry fallback, decode-time `NotSupportedException`) built on a spec-correct in-memory MP4. Closed the only integration failure: **Passed 29 / Failed 0 / Skipped 18**, unit **274/274**, wiki check 229 files, build clean. Scratch `tmp_probe/` deleted. Nothing committed, so wiki rule 3 still compares `updated:` against the last commit date. | src/SharpAudio.Core/Services/AudioDecoders/{EggEncoderDecoder,NaudioDecoder}.cs, src/SharpAudio.Core/Options/AudioDecoderOptions.cs, src/SharpAudio.Core/Services/WorkerProcessManager.cs, tests/SharpAudio.Api.Tests/{AudioDecoderTests,WorkerProcessManagerTests}.cs, .dockerignore, Dockerfile, docs/{API,CONFIGURATION,TROUBLESHOOTING,LLM_WIKI,TEXT_SANITIZATION}.md, docs/wiki/{asr-engines,backend-architecture,frontend,pnc,testing}.md, docs/plans/{FEATURES_PLAN,FEATURES_MEMORY}.md |

@@ -41,7 +41,7 @@
 | 11 | Diar | Sortformer ONNX export spike + parity | Done (awaiting acceptance) |
 | 12 | Diar | 128-mel feature extractor reuse | Done (awaiting acceptance) |
 | 13 | Diar | `SortformerEngine` | Done (awaiting acceptance) |
-| 14 | Diar | `DiarSegmenter` + `AssignSpeakers` | Not started |
+| 14 | Diar | `DiarSegmenter` + `AssignSpeakers` | Done (awaiting acceptance) |
 | 15 | Diar | Worker/proto/endpoint wiring (`diarize`) | Not started |
 | 16 | Diar | Frontend + docs + integration test | Not started |
 | 17 | Music | ORT load spike + IO names | Done (awaiting acceptance) |

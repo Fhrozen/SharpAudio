@@ -26,6 +26,9 @@ sections:
   sortformer-engine:
     - src/SharpAudio.Core/Services/Diar/SortformerEngine.cs
     - src/SharpAudio.Core/Services/Diar/OnnxSortformerPredictor.cs
+  segmentation:
+    - src/SharpAudio.Core/Options/DiarSegmentationOptions.cs
+    - src/SharpAudio.Core/Services/Diar/DiarSegmenter.cs
   worker-process-and-di-wiring:
     - src/SharpAudio.Core/Options/DiarWorkerOptions.cs
     - src/SharpAudio.Core/Services/DiarWorkerProxyDiarizer.cs
@@ -35,7 +38,7 @@ updated: 2026-11-05
 # SharpAudio Wiki — Diarization
 
 > Linked from [docs/LLM_WIKI.md](../LLM_WIKI.md). Diarization assigns a speaker index to each span of
-> an audio. The engine exists; segmenting, the request field and the frontend are later phases.
+> an audio. The engine and the segmenter exist; the request field and the frontend are later phases.
 
 ## Why diarization is its own executable
 
@@ -44,10 +47,9 @@ A `diarize=true` transcription request needs the ASR engine *and* Sortformer loa
 process, so hosting Sortformer inside `Worker.Asr` would evict the ASR engine on every diarize
 request. A separate executable keeps the two pools independent.
 
-The model is `nvidia/diar_streaming_sortformer_4spk-v2` (CC-BY-4.0), run as a single forward pass. A
-segment's speaker is the argmax of the mean frame probabilities, and the existing `VadSegmenter` is
-reused per speaker (onset 0.641, offset 0.561, padOnset 0.229 s, padOffset 0.079 s, minGap 0.296 s,
-minOn 0.511 s).
+The model is `nvidia/diar_streaming_sortformer_4spk-v2` (CC-BY-4.0), run as a single forward pass.
+Segmentation reuses the existing `VadSegmenter` per speaker and re-derives each speaker by mean argmax;
+see [segmentation](#segmentation).
 
 ## Project layout
 
@@ -95,6 +97,35 @@ music engine pins it: the committed golden checksums depend on reduction order.
 engine's `[frames][n_mels]` rows into the graph's `(1, n_mels, frames)` layout and passes the frame count
 as `features_length`; the 80 ms aggregation happens inside the graph, so the caller sees one row per
 output frame.
+
+## Segmentation
+
+`DiarSegmenter` turns frame probabilities into speaker turns. It reuses `VadSegmenter` per speaker column
+with `DiarSegmentationOptions` (onset 0.641, offset 0.561, padOnset 229 ms, padOffset 79 ms, minGap 296 ms,
+minOn 511 ms), so the hysteresis, padding, gap merge and min-duration filter are the same code the ASR VAD
+uses, just with the thresholds Sortformer was tuned on. Those thresholds are model/dataset tuned, not
+assumptions, and are passed straight through rather than read from the checkpoint.
+
+Two differences from the ASR path are deliberate:
+
+- **The padded end is clamped to the audio duration.** `VadSegmenter` does not clamp, which is right for
+  ASR (a trailing pad can extend past the last frame); NeMo's `diar_segments_from_probs` clamps to the
+  total duration, and that also makes a span still active at the end finish at the duration rather than at
+  duration + padOffset. `DiarSegmenter` applies `Math.Min(span.End, totalSeconds)` on top of the shared
+  segmenter so it matches NeMo exactly, and `VadSegmenter` is left unchanged.
+- **Order of the merge and the min-duration filter.** `VadSegmenter` binarizes, pads, merges gaps shorter
+  than `MinDurationOffMs`, then drops segments shorter than `MinDurationOnMs` — pyannote's order. NeMo's
+  postprocessing config sets `filter_speech_first = 1.0`, which applies min-duration-on before the merge.
+  The two agree on the fixture; the difference can matter on other audio, so the shared order is kept and
+  the divergence is noted here rather than patched.
+
+Segments are sorted by start time and numbered from a caller-supplied `firstId`, so the caller decides
+whether ids continue from an existing list.
+
+`AssignSpeakers` re-derives each segment's speaker as the argmax of the mean frame probabilities over the
+frames the segment covers, with the first speaker winning ties. It is not a no-op on the segmenter's own
+output: a segment built from one speaker's column can cover a span where another speaker dominates the
+mean, so the reference postprocessing re-derives rather than trusting the column the segment came from.
 
 ## Worker scaffold
 
