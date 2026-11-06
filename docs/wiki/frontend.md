@@ -30,7 +30,7 @@ sections:
     - frontend/src/main.js
     - frontend/src/env.d.ts
     - frontend/src/preset-texts.ts
-updated: 2026-11-04
+updated: 2026-11-06
 ---
 
 # SharpAudio Wiki — Frontend
@@ -59,8 +59,8 @@ subtitle is computed from `serverInfo` (TTS-only/ASR-only/music wording).
   `input`, `quality`) in a `reactive()`, calls `POST /v1/audio/speech` via plain `fetch()`, reads
   metrics from response headers.
 - **ASR panel**: `asrForm` reactive (`model`, `language`, `enableVad`, `enableEndpointing`, `punctuate`,
-  `file: File | null`); `transcribe()` builds a `FormData` (`file`, `model`, optional `language`, `use_vad`,
-  `punctuate`) and `POST`s
+  `diarize`, `file: File | null`); `transcribe()` builds a `FormData` (`file`, `model`, optional `language`, `use_vad`,
+  `punctuate`, `diarize`) and `POST`s
   to `/v1/audio/transcriptions`; reads `X-Processing-Time`/`X-RTF`/`X-Audio-Duration`/
   `X-Character-Count` response headers into `transcriptionMetrics`, and the JSON body's `text`
   field into `transcriptionText`. Also renders a `<LiveTranscription>` block for models with
@@ -90,7 +90,7 @@ subtitle is computed from `serverInfo` (TTS-only/ASR-only/music wording).
 | `AudioPlayer.vue` | Metrics + download shell; playback is delegated to `WaveformPlayer.vue` | TTS |
 | `WaveformPlayer.vue` | wavesurfer.js waveform + transport (see below) | both |
 | `AudioFileInput.vue` | `accept="audio/*"` file picker, `v-model="File \| null"` | ASR |
-| `TranscriptionResult.vue` | Player + copyable text block + metrics row; reuses `AudioPlayer`'s `.audio-result-metrics`/`.metric`/`.metric-value`/`.metric-label` CSS class names for visual consistency (Vue scoped styles don't cascade cross-component); segment list is capped at `max-height: 40vh` with an internal scrollbar and a sticky copy row; each segment renders as word spans when `words` is present and falls back to plain text otherwise | ASR || `MusicResult.vue` | Metrics row + player + attribution line; the attribution is rendered because the Community License requires it to stay prominent wherever music output is served | music || `LiveTranscription.vue` | Mic/tab audio capture (`getUserMedia`/`getDisplayMedia`), `AudioWorkletNode` PCM16 resampling, WebSocket client for `/v1/audio/transcriptions/stream`; text box is capped at `max-height: 40vh` and auto-scrolls to the newest line while the user is stuck to the bottom | ASR |
+| `TranscriptionResult.vue` | Player + copyable text block + metrics row; reuses `AudioPlayer`'s `.audio-result-metrics`/`.metric`/`.metric-value`/`.metric-label` CSS class names for visual consistency (Vue scoped styles don't cascade cross-component); segment list is capped at `max-height: 40vh` with an internal scrollbar and a sticky copy row; each segment renders as word spans when `words` is present and falls back to plain text otherwise, and shows a per-speaker badge when `speaker` is set (see below) | ASR || `MusicResult.vue` | Metrics row + player + attribution line; the attribution is rendered because the Community License requires it to stay prominent wherever music output is served | music || `LiveTranscription.vue` | Mic/tab audio capture (`getUserMedia`/`getDisplayMedia`), `AudioWorkletNode` PCM16 resampling, WebSocket client for `/v1/audio/transcriptions/stream`; text box is capped at `max-height: 40vh` and auto-scrolls to the newest line while the user is stuck to the bottom | ASR |
 | `StatusMessage.vue` | Alert banner, one instance per tab | both |
 | `AppHeader.vue` | Title/subtitle | both |
 
@@ -124,6 +124,18 @@ computed from it, and `isWordActive(word)`; a segment renders as `<span class="w
 (gold `#fbbf24`). Word text is the raw ASR token text — punctuation post-processing never rewrites it (see
 [asr-engines.md](asr-engines.md#word-level-timestamps)) — and `App.vue` sends `include_words=true` whenever
 "Show timestamps" is on.
+
+### Speaker labels
+`TranscriptionResult.vue` renders a `S<n>` badge at the start of a segment row when `segment.speaker` is
+present and non-negative, coloured from a fixed six-entry palette indexed by `speaker % length` so a speaker
+keeps the same colour across the whole transcript. `speakerLabel(segment)` returns null for `undefined` or
+`-1` — `-1` means the segment overlaps no diar turn, so there is nothing to label — and the row renders
+without a badge in that case. The badge is border/text coloured by `currentColor`, so the border follows the
+palette colour without a second lookup.
+
+`App.vue` gets an "Identify speakers" checkbox (shown only when `serverInfo.diarEnabled`) that sends
+`diarize=true`. `diarize` implies segments server-side, so `transcribe()` requests `verbose_json` when
+either "Show timestamps" or diarization is on; the labels therefore arrive without the timestamps checkbox.
 
 ## Audio worklets
 

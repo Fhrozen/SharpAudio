@@ -9,7 +9,10 @@ sections:
     - tests/SharpAudio.Api.Tests/AsrTranscriberRouterTests.cs
     - tests/SharpAudio.Api.Tests/AudioDecoderTests.cs
     - tests/SharpAudio.Api.Tests/ByteRingBufferTests.cs
+    - tests/SharpAudio.Api.Tests/DiarModelCatalogTests.cs
     - tests/SharpAudio.Api.Tests/DiarSegmenterTests.cs
+    - tests/SharpAudio.Api.Tests/DiarWorkerHandlerTests.cs
+    - tests/SharpAudio.Api.Tests/DiarizingTranscriberTests.cs
     - tests/SharpAudio.Api.Tests/EnginePoolTests.cs
     - tests/SharpAudio.Api.Tests/IdleTrackingAggregateTests.cs
     - tests/SharpAudio.Api.Tests/KokoroMetadataTests.cs
@@ -37,6 +40,7 @@ sections:
     - tests/SharpAudio.Api.Tests/PunctuatingTranscriberTests.cs
     - tests/SharpAudio.Api.Tests/SegmentMergerTests.cs
     - tests/SharpAudio.Api.Tests/SentencePieceNormalizerTests.cs
+    - tests/SharpAudio.Api.Tests/SpeakerMapperTests.cs
     - tests/SharpAudio.Api.Tests/ServerModeTests.cs
     - tests/SharpAudio.Api.Tests/SherpaOnnxTtsSynthesizerTests.cs
     - tests/SharpAudio.Api.Tests/SileroVadGateTests.cs
@@ -100,9 +104,11 @@ sections:
   sortformer-golden-tests:
     - tests/SharpAudio.Api.IntegrationTests/SortformerEngineGoldenTests.cs
     - tests/SharpAudio.Api.IntegrationTests/DiarSegmenterGoldenTests.cs
+  diarization-pipeline-golden-test:
+    - tests/SharpAudio.Api.IntegrationTests/DiarizationPipelineGoldenTests.cs
   running-tests:
     - tests/run-tests.sh
-updated: 2026-11-05
+updated: 2026-11-06
 ---
 
 # SharpAudio Wiki — Testing
@@ -135,6 +141,16 @@ updated: 2026-11-05
   `Reset` through a fake engine plus an injected span callback, so no weights are needed.
   `PncModelCatalogTests`, `PncTextApplierTests` and `PunctuatingTranscriberTests` cover the PnC
   wiring with a fake engine, catalog, model cache and engine pool, so no ONNX file is needed.
+  `DiarModelCatalogTests` covers the diar catalog's default model, empty-name resolution and the
+  `diarModels` config section. `DiarWorkerHandlerTests` covers the handler pipeline through a fake
+  catalog, pool and engine: start order on the proto, the speaker-count cap (capped not rejected), the
+  duration error, per-request override of the option cap, unknown model names, and the active key the
+  health check reports. `DiarizingTranscriberTests` covers the decorator with fakes — speaker assignment,
+  the no-op when `diarize` is off, an unknown model leaving the result undiarized, empty name using the
+  catalog default, streaming pass-through, and that idle tracking and `Dispose` reach only the inner
+  transcriber. `SpeakerMapperTests` covers the overlap rule itself: largest overlap wins, overlap summed
+  across turns of one speaker, ties to the lower id, no overlap meaning no speaker, and touching turns
+  not counting as overlap.
   `MusicScheduleGoldenTests` and `MusicSamplerGoldenTests` assert the music schedule and the pingpong
   step against constants captured from `tools/music/spike_golden_values.py`; they need no ONNX, so they
   run unconditionally (see [Music golden tests](#music-golden-tests)).
@@ -396,6 +412,26 @@ no-op on the segmenter's own output — two short overlaps are reassigned to the
 mean over the padded span. The reference transcript in `test_files/diar/ami_en2002d_2132.json` is not
 asserted against, since the model's turn-taking differs from the human annotation on those overlaps. See
 [docs/wiki/diarization.md](diarization.md#segmentation).
+
+## Diarization pipeline golden test
+
+`tests/SharpAudio.Api.IntegrationTests/DiarizationPipelineGoldenTests.cs` is the only test that runs
+the gated fixture through the whole diar path at once — `DiarModelCatalog`, `DiarEnginePool`,
+`DiarWorkerHandler`, `DiarSegmenter` and `SpeakerMapper` — rather than one stage in isolation, so it
+is the test that would catch a stage being wired to the wrong one. Nothing is faked: the handler is
+constructed with the real catalog and pool, and the request is built from the gate's model path and
+fixture. Gated by `Support/DiarModelGate.cs` (`DIAR_MODEL_DIR`, `DIAR_TEST_WAV`), skipped when unset.
+
+The first case asserts the 23-segment turn checksum `caf8708ec9a20a9f` and the pool key
+`sortformer:diar-checkpoint`, i.e. that the handler resolves the model through the catalog and keeps
+the engine it created. The second asserts that a transcript with exactly one segment per turn
+reproduces the mean-argmax speakers (`922e7d14c9de95cd`), which cross-validates the mapper against the
+segmenter golden. The third is the case the earlier tests cannot cover: seven spans that each cover
+several turns, so the dominant speaker wins, and one span that falls in a gap between turns and so
+keeps `-1` rather than inheriting a neighbour's id (`687c077ea6f1183b`, speakers
+`[0, 0, 0, -1, 1, 1, 2]`). Checksums are built with `F9` and `CultureInfo.InvariantCulture` so they
+are byte-identical to the reference run that produced them. See
+[docs/wiki/diarization.md](diarization.md#speaker-mapping).
 
 ## ModelCache concurrent-download race
 `ModelCache.EnsureModelAsync` serializes per-model downloads via a

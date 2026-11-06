@@ -15,10 +15,22 @@ const props = defineProps<{
 const copied = ref(false)
 const currentTime = ref(0)
 
+// Fixed palette so a speaker keeps the same colour across the whole transcript.
+const speakerColors = ['#fbbf24', '#60a5fa', '#34d399', '#f87171', '#c084fc', '#22d3ee']
+
 function formatTimestamp(seconds: number): string {
   const minutes = Math.floor(seconds / 60)
   const remainder = (seconds % 60).toFixed(1)
   return `${minutes}:${remainder.padStart(4, '0')}`
+}
+
+// -1 means the segment overlaps no diarized turn, so there is nothing to label.
+function speakerLabel(segment: TranscriptionSegment): string | null {
+  return segment.speaker === undefined || segment.speaker < 0 ? null : `S${segment.speaker}`
+}
+
+function speakerColor(speaker: number): string {
+  return speakerColors[speaker % speakerColors.length]
 }
 
 // Words may be null for a segment, so the row falls back to plain text in that case.
@@ -81,6 +93,9 @@ async function copyText() {
 
     <div v-if="segments && segments.length > 0" class="transcription-segments">
       <div v-for="segment in segments" :key="segment.id" class="transcription-segment-row">
+        <span v-if="speakerLabel(segment)" class="segment-speaker" :style="{ color: speakerColor(segment.speaker!) }">
+          {{ speakerLabel(segment) }}
+        </span>
         <span class="segment-timestamp">{{ formatTimestamp(segment.start) }}–{{ formatTimestamp(segment.end) }}</span>
         <span v-if="segment.words && segment.words.length > 0" class="segment-text segment-words">
           <span
@@ -220,6 +235,16 @@ async function copyText() {
   border: 1px solid #333333;
   border-radius: 0.25rem;
   padding: 0.6rem 0.75rem;
+}
+
+.segment-speaker {
+  flex-shrink: 0;
+  font-family: monospace;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+  padding: 0.1rem 0.35rem;
 }
 
 .segment-timestamp {

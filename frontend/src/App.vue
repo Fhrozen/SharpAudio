@@ -17,7 +17,7 @@ import LiveTranscription from './components/LiveTranscription.vue'
 import MusicResult from './components/MusicResult.vue'
 import StatusMessage from './components/StatusMessage.vue'
 
-const serverInfo = ref<ServerInfo>({ ttsEnabled: false, asrEnabled: false, musicEnabled: false })
+const serverInfo = ref<ServerInfo>({ ttsEnabled: false, asrEnabled: false, musicEnabled: false, diarEnabled: false })
 const serverInfoLoaded = ref(false)
 const activeTab = ref<'tts' | 'asr' | 'music'>('tts')
 
@@ -232,6 +232,7 @@ const asrForm = reactive({
   enableVad: false,
   enableEndpointing: false,
   punctuate: false,
+  diarize: false,
   segmentSeconds: 10,
   file: null as File | null
 })
@@ -495,7 +496,12 @@ async function transcribe() {
     if (asrForm.punctuate) {
       payload.append('punctuate', 'true')
     }
-    if (showTimestamps.value) {
+    if (asrForm.diarize) {
+      payload.append('diarize', 'true')
+    }
+    // Diarization implies segments server-side, so labels arrive without the
+    // timestamps checkbox.
+    if (showTimestamps.value || asrForm.diarize) {
       payload.append('response_format', 'verbose_json')
       payload.append('min_segment_duration', String(minSegmentDuration.value))
       payload.append('include_words', 'true')
@@ -712,6 +718,11 @@ onMounted(async () => {
                 <label class="vad-toggle">
                   <input type="checkbox" v-model="asrForm.punctuate" />
                   Punctuate output
+                </label>
+
+                <label v-if="serverInfo.diarEnabled" class="vad-toggle">
+                  <input type="checkbox" v-model="asrForm.diarize" />
+                  Identify speakers
                 </label>
               </div>
 

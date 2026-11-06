@@ -19,6 +19,12 @@ public sealed class AudioTranscriptionRequest
     /// <summary>Optional PnC model name; empty uses the catalog default.</summary>
     public string? PncModel { get; init; }
 
+    /// <summary>True when the request asks for a speaker to be assigned to each segment.</summary>
+    public bool Diarize { get; init; }
+
+    /// <summary>Optional diarization model name; empty uses the catalog default.</summary>
+    public string? DiarModel { get; init; }
+
     /// <summary>Optional per-request override of <see cref="Options.VadOptions.Onset"/>.</summary>
     public float? VadOnset { get; init; }
 

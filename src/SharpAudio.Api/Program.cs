@@ -6,6 +6,7 @@ using SharpAudio.Core.Options;
 using SharpAudio.Core.Services;
 using SharpAudio.Core.Services.AudioDecoders;
 using SharpAudio.Core.Services.Music;
+using SharpAudio.Core.Services.Diar;
 using SharpAudio.Core.Services.Pnc;
 using SharpAudio.Core.Worker;
 using SharpAudio.Worker.Asr.Grpc;
@@ -232,11 +233,14 @@ if (mode.Asr)
         builder.Services.AddSingleton<AsrTranscriberRouter>(sp => new AsrTranscriberRouter(
             sp.GetRequiredService<WhisperAsrTranscriber>(),
             sp.GetRequiredService<NemotronAsrTranscriber>()));
-        builder.Services.AddSingleton<IAsrTranscriber>(sp => new PunctuatingTranscriber(
+        // Registered as itself so the diarizing decorator can resolve the inner transcriber without
+        // resolving itself; the interface alias keeps the same instance.
+        builder.Services.AddSingleton<PunctuatingTranscriber>(sp => new PunctuatingTranscriber(
             sp.GetRequiredService<AsrTranscriberRouter>(),
             sp.GetRequiredService<IPncModelCatalog>(),
             sp.GetRequiredService<IModelCache>(),
             sp.GetRequiredService<IPncEnginePool>()));
+        builder.Services.AddSingleton<IAsrTranscriber>(sp => sp.GetRequiredService<PunctuatingTranscriber>());
         builder.Services.AddSingleton<IEngineWarmer<AsrModelDefinition>>(sp => sp.GetRequiredService<AsrTranscriberRouter>());
         builder.Services.AddHostedService(sp => new IdleMonitorService(
             sp.GetRequiredService<ILogger<IdleMonitorService>>(),
@@ -334,6 +338,23 @@ if (mode.Diar)
             .HealthCheckAsync(request, cancellationToken: ct).ResponseAsync));
     builder.Services.AddSingleton<DiarWorkerProxyDiarizer>();
     builder.Services.AddSingleton<IDiarizer>(sp => sp.GetRequiredService<DiarWorkerProxyDiarizer>());
+    builder.Services.AddSingleton<IDiarModelCatalog, DiarModelCatalog>();
+
+    if (mode.Asr)
+    {
+        // Speaker labels come from the diar worker, so the API-side decorator wraps the transcriber the
+        // ASR block registered. It resolves the concrete inner service rather than IAsrTranscriber, which
+        // would resolve the decorator itself.
+        var diarAsrWorkerEnabled = builder.Configuration.GetSection(AsrWorkerOptions.SectionName).Get<AsrWorkerOptions>()?.Enabled ?? false;
+        builder.Services.AddSingleton<DiarizingTranscriber>(sp => new DiarizingTranscriber(
+            diarAsrWorkerEnabled
+                ? sp.GetRequiredService<AsrWorkerProxyTranscriber>()
+                : sp.GetRequiredService<PunctuatingTranscriber>(),
+            sp.GetRequiredService<IDiarModelCatalog>(),
+            sp.GetRequiredService<IModelCache>(),
+            sp.GetRequiredService<IDiarizer>()));
+        builder.Services.AddSingleton<IAsrTranscriber>(sp => sp.GetRequiredService<DiarizingTranscriber>());
+    }
 }
 
 // Add Swagger/OpenAPI support
@@ -677,7 +698,11 @@ app.MapPost("/v1/audio/transcriptions", async (
     var responseFormat = form["response_format"].ToString();
     var useVadRaw = form["use_vad"].ToString();
     var enableVad = string.Equals(useVadRaw, "true", StringComparison.OrdinalIgnoreCase) || useVadRaw == "1";
-    var includeSegments = string.Equals(responseFormat, "verbose_json", StringComparison.OrdinalIgnoreCase);
+    var diarizeRaw = form["diarize"].ToString();
+    var diarize = string.Equals(diarizeRaw, "true", StringComparison.OrdinalIgnoreCase) || diarizeRaw == "1";
+    var diarModel = string.IsNullOrWhiteSpace(form["diar_model"].ToString()) ? null : form["diar_model"].ToString();
+    // A speaker can only be reported per segment, so asking for diarization implies segments.
+    var includeSegments = string.Equals(responseFormat, "verbose_json", StringComparison.OrdinalIgnoreCase) || diarize;
     var includeWordsRaw = form["include_words"].ToString();
     var includeWords = string.Equals(includeWordsRaw, "true", StringComparison.OrdinalIgnoreCase) || includeWordsRaw == "1";
     var minSegmentDurationRaw = form["min_segment_duration"].ToString();
@@ -689,6 +714,11 @@ app.MapPost("/v1/audio/transcriptions", async (
     var punctuateRaw = form["punctuate"].ToString();
     var punctuate = string.Equals(punctuateRaw, "true", StringComparison.OrdinalIgnoreCase) || punctuateRaw == "1";
     var pncModel = string.IsNullOrWhiteSpace(form["pnc_model"].ToString()) ? null : form["pnc_model"].ToString();
+
+    if (diarize && !mode.Diar)
+    {
+        return Results.BadRequest(new ErrorResponse("invalid_request", "Diarization is not enabled on this server."));
+    }
 
     if (file is null || file.Length == 0)
     {
@@ -747,7 +777,9 @@ app.MapPost("/v1/audio/transcriptions", async (
         VadOnset = vadOnset,
         VadOffset = vadOffset,
         Punctuate = punctuate,
-        PncModel = pncModel
+        PncModel = pncModel,
+        Diarize = diarize,
+        DiarModel = diarModel
     };
 
     var modelDirectory = await modelCache.EnsureModelAsync(model!, cancellationToken);
@@ -771,6 +803,7 @@ app.MapPost("/v1/audio/transcriptions", async (
                 start = s.Start,
                 end = s.End,
                 text = s.Text,
+                speaker = s.Speaker,
                 words = includeWords && s.Words is not null
                     ? s.Words.Select(w => new { id = w.Id, start = w.Start, end = w.End, text = w.Text, segment_id = w.SegmentId })
                     : null

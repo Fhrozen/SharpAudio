@@ -8,6 +8,7 @@ SharpAudio supports multiple state-of-the-art Text-to-Speech models and Speech-t
 - [Kokoro Models](#kokoro-models)
 - [Supertonic Models](#supertonic-models)
 - [ASR Models](#asr-models)
+- [Diarization Models](#diarization-models)
 - [Voice Catalog](#voice-catalog)
 - [Language Support](#language-support)
 - [Model Comparison](#model-comparison)
@@ -31,6 +32,12 @@ SharpAudio supports multiple state-of-the-art Text-to-Speech models and Speech-t
 |-------|------|------|-----------|--------------|----------|
 | whisper-base | GGML (whisper.cpp) | ~140MB | Multilingual | ✅ | Simple whole-file transcription |
 | nemotron-3.5 | ONNX (INT4) | ~600MB | 35+ | ✅ | Streaming/cache-aware decoding, broad language coverage |
+
+**Speaker diarization**
+
+| Model | Engine | Size | Speakers | Best For |
+|-------|--------|------|----------|----------|
+| `diar-checkpoint` | ONNX Runtime (Sortformer v2) | ~12MB | 4 | Meeting/conversation speaker turns, used with `diarize=true` |
 
 ---
 
@@ -268,6 +275,35 @@ Segment-by-segment transcription → Concatenated text
 Audio Upload → Feature extraction (log-mel) → Encoder (chunked, cache-threaded) →
 LSTM decoder/predictor → Joint network → Greedy RNNT decoding → Vocabulary lookup → Text
 ```
+
+---
+
+## Diarization Models
+
+Diarization runs as a separate task (`SERVER_MODE=diar`), not as an ASR engine, so it can hold its own
+engine pool while an ASR request is in flight. Request it with the `diarize` form field on
+`/v1/audio/transcriptions`; the model is chosen by `diar_model`.
+
+### Sortformer v2
+
+**Model ID:** `diar-checkpoint`
+
+**Specifications:**
+- **Format:** single ONNX graph (`sortformer_v2.onnx`), 4 speakers, run as one forward pass
+- **Input:** 16 kHz mono, 128-band log-mel with a 25 ms window and 10 ms hop, subsampled by 8 inside
+  the graph to 80 ms frames
+- **Length cap:** 400 s, because `pos_emb_max_len` is 5000 subsampled frames (5000 × 8 × 10 ms); a
+  longer upload is an error rather than truncated output
+- **Speakers:** 4 per model definition (`maxSpeakers`); a request that asks for fewer is honoured, a
+  request that asks for more is capped
+- **Postprocessing:** per-speaker hysteresis segmentation with Sortformer's tuned thresholds, then mean
+  argmax over each segment's frames (see `docs/wiki/diarization.md#segmentation`)
+- **Source:** https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2 (CC-BY-4.0)
+
+The checkpoint ships no `model_config.yaml` in the hosted cache, so the engine uses the defaults in
+`SortformerModelConfig`, which are the checkpoint's own values. There is no `diarModels` section in
+`config.json`; the catalog falls back to its built-in default. Add one only if a second checkpoint is
+hosted.
 
 ---
 

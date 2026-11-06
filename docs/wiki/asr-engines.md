@@ -74,7 +74,7 @@ sections:
     - src/SharpAudio.Core/Models/TokenTiming.cs
     - src/SharpAudio.Core/Services/WordTimingBuilder.cs
     - src/SharpAudio.Core/Services/WordTimingMapping.cs
-updated: 2026-11-05
+updated: 2026-11-06
 ---
 
 # SharpAudio Wiki — ASR Engines (Whisper + Nemotron)
@@ -111,8 +111,9 @@ Parallel abstraction to the TTS one, added alongside it (not replacing it):
   loop allocation-free.
 - `Models/TranscriptionResult.cs`: `Text`, `DetectedLanguage`, `ProcessingTimeSeconds`,
   `AudioDurationSeconds`, `CharacterCount`, computed `Rtf`.
-- `Contracts/AudioTranscriptionRequest.cs` (`Model`, `Language?`, `ResponseFormat`, `EnableVad` —
-  the file itself is passed as a separate `byte[]`), `Contracts/AsrModelDefinitionResponse.cs`,
+- `Contracts/AudioTranscriptionRequest.cs` (`Model`, `Language?`, `ResponseFormat`, `EnableVad`,
+  `Diarize`/`DiarModel` — the file itself is passed as a separate `byte[]`),
+  `Contracts/AsrModelDefinitionResponse.cs`,
   `Contracts/ServerInfoResponse.cs` (`{ TtsEnabled, AsrEnabled }`, backs `GET /api/server-info`).
 - `IModelCache` gained a second overload: `EnsureModelAsync(AsrModelDefinition, ct)`, sharing the
   same per-model-name locking as the TTS overload (see [docs/wiki/testing.md](testing.md)).
@@ -493,7 +494,8 @@ predictor, collector — is owned by [pnc.md](pnc.md); the golden test that runs
 is in [testing.md](testing.md#pnc-engine-golden-test).
 
 ## VAD and timestamp segments
-`Models/TranscriptionSegment.cs` (`Id`, `Start`, `End`, `Text`) + `TranscriptionResult.Segments`.
+`Models/TranscriptionSegment.cs` (`Id`, `Start`, `End`, `Text`, `Speaker`) +
+`TranscriptionResult.Segments`.
 Requested via `response_format=verbose_json` (+ optional `min_segment_duration`, default `0.5s`) -
 mirrors OpenAI's `verbose_json`/`timestamp_granularities` naming, decoupled from the `use_vad`
 checkbox (matches OpenAI's independent fields), though VAD is what makes Nemotron's segments
@@ -509,11 +511,16 @@ meaningful:
   neighboring segment (extends its time range + appends text) rather than dropped, so no
   transcribed text is ever silently lost.
 - Worker mode does carry segments: `transcription.proto`'s `TranscribeResponse` has a repeated
-  `TranscriptionSegmentProto`, and `TranscriptionSegmentProto` has a reserved `speaker = 5` field
-  (0 when diarization was not requested). The C# `TranscriptionSegment` record does not have a
-  `Speaker` field yet — it is added together with the diarization engine, so that the mapping,
-  `SegmentMerger` and `PncTextApplier` are updated in one pass rather than silently dropping
-  speaker information.
+  `TranscriptionSegmentProto`, and `TranscriptionSegmentProto` has `speaker = 5`. The C# record has the
+  matching `Speaker` field, defaulting to 0 for a result that was not diarized, so `SegmentMerger`,
+  `PncTextApplier` and `WordTimingMapping` all preserve it through `with { }` rebuilds rather than
+  dropping it. `WordTimingMapping.ToSegmentProto` writes it and `AsrWorkerProxyTranscriber` maps it back,
+  so a speaker survives the worker round trip.
+- `diarize` (+ optional `diar_model`) is the form field that asks for speaker attribution. It is handled
+  by `DiarizingTranscriber`, which decorates the router and fills `Speaker` from the diarization turns;
+  the ASR worker itself never sees the field, because the worker process cannot call the diar worker. See
+  [diarization.md](diarization.md#request-wiring). Diarize implies segments, so the endpoint returns them
+  even for `response_format=json`.
 - Frontend: a standalone "Show timestamps" checkbox (independent of the VAD checkbox) + a
   "min segment duration" number input in the offline ASR panel; `TranscriptionResult.vue` renders
   a timestamped row list instead of the flat text block when segments are present.
@@ -545,10 +552,9 @@ per-token alignment, so the frontend must handle `words == null`:
 
 ## Known issues and roadmap
 - Segment timestamps work in both modes: worker-mode responses map
-  `TranscribeResponse.segments` back to `TranscriptionResult.Segments`. What is still missing is
-  speaker attribution — `TranscriptionSegmentProto.speaker` is reserved for the diarization engine
-  (see [diarization.md](diarization.md)), and the C# `TranscriptionSegment` record gains `Speaker`
-  when that engine lands.
+  `TranscribeResponse.segments` back to `TranscriptionResult.Segments`, and speaker attribution is filled
+  API-side by `DiarizingTranscriber` (see [diarization.md](diarization.md#request-wiring)), and the
+  frontend labels each segment with a `S<n>` badge (see [frontend.md](frontend.md#speaker-labels)).
 - Live transcription's worker-mode path (`AsrWorkerProxyTranscriber.CreateStreamingSessionAsync`) is
   covered by an opt-in integration test
   (`AsrCircularTests.Streaming_WorkerMode_TranscribesOverWebSocket`) gated on both real model

@@ -32,13 +32,25 @@ sections:
   worker-process-and-di-wiring:
     - src/SharpAudio.Core/Options/DiarWorkerOptions.cs
     - src/SharpAudio.Core/Services/DiarWorkerProxyDiarizer.cs
-updated: 2026-11-05
+  model-catalog:
+    - src/SharpAudio.Core/Services/Diar/DiarModelCatalog.cs
+  engine-pool:
+    - src/SharpAudio.Core/Services/Diar/DiarEnginePool.cs
+  worker-handler:
+    - src/SharpAudio.Core/Services/Diar/DiarWorkerHandler.cs
+  speaker-mapping:
+    - src/SharpAudio.Core/Services/Diar/SpeakerMapper.cs
+  request-wiring:
+    - src/SharpAudio.Core/Services/DiarizingTranscriber.cs
+updated: 2026-11-06
 ---
 
 # SharpAudio Wiki — Diarization
 
 > Linked from [docs/LLM_WIKI.md](../LLM_WIKI.md). Diarization assigns a speaker index to each span of
-> an audio. The engine and the segmenter exist; the request field and the frontend are later phases.
+> an audio. The engine, the segmenter, the worker handler, the request field and the frontend labels
+> all exist. The frontend files are owned by [frontend.md](frontend.md#speaker-labels), so this wiki
+> covers the backend path only.
 
 ## Why diarization is its own executable
 
@@ -64,7 +76,9 @@ separate. Field numbers are append-only.
 
 The ASR contract gained `speaker = 5` on `TranscriptionSegmentProto` (see
 [asr-engines](asr-engines.md#vad-and-timestamp-segments)) so a diarized transcription can carry the
-speaker per segment; the C# `TranscriptionSegment` mapping is done by the engine phase.
+speaker per segment. There are no diar fields on `TranscribeRequest`: the ASR worker process cannot call
+the diar worker, so speaker assignment happens API-side in the decorator (see
+[request wiring](#request-wiring)).
 
 ## Domain model and abstractions
 
@@ -127,10 +141,15 @@ frames the segment covers, with the first speaker winning ties. It is not a no-o
 output: a segment built from one speaker's column can cover a span where another speaker dominates the
 mean, so the reference postprocessing re-derives rather than trusting the column the segment came from.
 
+The API-side `SpeakerMapper` is a different rule and is not the same thing: it maps transcription segments
+onto diarization turns by overlap, not by frame means.
+
 ## Worker scaffold
 
-`Program.cs` parses the worker arguments with the diarization port range (50351) and runs `WorkerHost`;
-`WorkerDiarService` implements only `HealthCheck` for now and answers `Unimplemented` for `Diarize`.
+`Program.cs` parses the worker arguments with the diarization port range (50351), binds
+`DiarWorkerOptions`, and runs `WorkerHost`. `WorkerDiarService` stays thin: it records activity, delegates
+the work to `DiarWorkerHandler`, and writes failures to stderr before rethrowing, so the worker log names
+the failure rather than the gRPC layer.
 
 ## Worker process and DI wiring
 
@@ -142,3 +161,46 @@ pass costs grow with duration, and 400 s is the graph's own limit rather than a 
 
 `DiarWorkerProxyDiarizer` resolves the keyed `WorkerProcessManager` and `WorkerChannelCache` for the
 `diar` key. As with music, there is no in-process implementation yet, so the proxy is the whole path.
+It sends the resolved graph file path as `model_path`, which is what `DiarEnginePool` keys on.
+
+## Model catalog
+
+`DiarModelCatalog` is the same shape as the other catalogs: a `diarModels` section in the config file,
+with a built-in default when the section is absent. The default is the Sortformer v2 checkpoint, and an
+empty model name resolves to it. `MaxSpeakers` belongs to the definition, so a request that asks for more
+speakers than the model can separate is capped rather than rejected.
+
+## Engine pool
+
+`DiarEnginePool` wraps the shared `EnginePool` keyed by `engine:name`, which is what the idle monitor and
+the health check report. It takes the graph file path rather than the model definition because that is
+what the proxy sends. The hosted checkpoint ships no `model_config.yaml`, so the pool builds engines from
+`SortformerModelConfig` defaults, which are the checkpoint values.
+
+## Worker handler
+
+`DiarWorkerHandler` is the pipeline the gRPC service calls, mirroring `MusicWorkerHandler`: resolve the
+model, record the active key for the health check, cap the speaker count, read the mono wav, check the
+duration, run the engine, segment, and map the turns onto the proto response in start order.
+
+The duration check lives here rather than in the engine because the request can override the option per
+request, while the engine's own cap is the graph limit and is not overridable.
+
+## Speaker mapping
+
+`SpeakerMapper` gives each transcription segment the speaker of the turn it overlaps most, summing
+overlap across turns of the same speaker and giving ties to the lower speaker id. It returns -1 when a
+segment overlaps no turn, which is deliberately distinct from 0: 0 means "diarization was not requested",
+-1 means "requested but this segment falls outside every turn". `Apply` rebuilds the result so the
+transcription record stays immutable.
+
+## Request wiring
+
+`DiarizingTranscriber` decorates the ASR transcriber: it awaits the inner result, skips everything when
+the request did not ask for diarization, and otherwise resolves the model, ensures it is cached, calls
+`IDiarizer` and applies `SpeakerMapper`. Streaming sessions pass through unchanged.
+
+The decorator is registered as `IAsrTranscriber` and the inner transcriber is registered as itself, so the
+decorator can resolve the inner service without resolving itself. Idle tracking reaches only the inner
+transcriber, because the Sortformer engine lives in the worker process and is tracked by the worker's own
+idle monitor.

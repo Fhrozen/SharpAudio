@@ -347,8 +347,9 @@ Override settings for development environment:
 
 Located at `src/SharpAudio.Api/config.json` or path specified by `MODEL_CONFIG_PATH`.
 
-Defines available TTS models (`models` array), ASR models (`asrModels` array) and PnC models
-(`pncModels` array), their assets and metadata. All three are loaded from the same file.
+Defines available TTS models (`models` array), ASR models (`asrModels` array), PnC models
+(`pncModels` array), music models (`musicModels` array) and diarization models (`diarModels` array),
+their assets and metadata. All are loaded from the same file.
 
 **Structure:**
 ```json
@@ -408,6 +409,21 @@ Read by `PncModelCatalog` (see [docs/wiki/pnc.md](wiki/pnc.md)). Separate from `
 | `onnxPath` | string | **Yes** | Model file relative to the model cache directory |
 | `tokenizerPath` | string | **Yes** | SentencePiece `.model` file relative to the model cache directory |
 | `configPath` | string | **Yes** | Model `config.yaml` relative to the model cache directory |
+
+#### Diarization models (`diarModels`)
+
+Read by `DiarModelCatalog` (see [docs/wiki/diarization.md](wiki/diarization.md#model-catalog)). The
+section is optional: when it is absent the catalog uses its built-in default, `diar-checkpoint`. The
+current `config.json` has no `diarModels` section, so the default is what the API resolves.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | string | **Yes** | Unique model ID, e.g. `diar-checkpoint` |
+| `displayName` | string | No | Human-readable name |
+| `description` | string | No | Model description |
+| `engine` | string | **Yes** | `sortformer` |
+| `modelPath` | string | **Yes** | ONNX graph relative to the model cache directory |
+| `maxSpeakers` | int | No | Speakers the model can separate (4 for Sortformer v2); a request that asks for more is capped to this |
 | `assets` | array | **Yes** | List of downloadable assets |
 | `supportedLanguages` | array | No | Supported language codes |
 

@@ -390,6 +390,8 @@ min_segment_duration=0.5       (optional)
 | `vad_offset` | No | `0.3` | Speech probability that closes an open span (hysteresis); per-request override of `VadOptions.offset` |
 | `punctuate` | No | `false` | `true`/`1` to run the PnC model over the transcription after the ASR pass: adds punctuation, capitalisation and sentence boundaries to `text` and to each segment. Requires the PnC model to be available (see `docs/wiki/pnc.md`); streaming responses are not punctuated |
 | `pnc_model` | No | `pnc-en` | PnC model ID used when `punctuate=true`; must be one of the `pncModels` entries in `config.json` |
+| `diarize` | No | `false` | `true`/`1` to run the Sortformer diarization model over the audio after the ASR pass and set `speaker` on each segment to the speaker of the turn it overlaps most. Requires the diar task to be enabled (`SERVER_MODE=diar`/`all`); returns 400 `invalid_request` otherwise. Implies `include_segments`, so segments are returned even when `response_format=json`. Segments that overlap no speaker turn get `speaker: -1` |
+| `diar_model` | No | `diar-checkpoint` | Diarization model ID used when `diarize=true`; must be one of the `diarModels` entries in `config.json` (see `docs/wiki/diarization.md`) |
 
 **Response (`response_format=json`, default):**
 ```json
@@ -410,19 +412,22 @@ min_segment_duration=0.5       (optional)
       "start": 0.0,
       "end": 1.6,
       "text": "Hello, this is a test",
+      "speaker": 0,
       "words": [
         { "id": 1, "start": 0.0, "end": 0.3, "text": "Hello", "segment_id": 1 },
         { "id": 2, "start": 0.3, "end": 0.6, "text": "this", "segment_id": 1 }
       ]
     },
-    { "id": 2, "start": 1.6, "end": 3.1, "text": "of the transcription system.", "words": null }
+    { "id": 2, "start": 1.6, "end": 3.1, "text": "of the transcription system.", "speaker": 1, "words": null }
   ]
 }
 ```
-Abbreviated compared to OpenAI's own `verbose_json` shape (only `id`/`start`/`end`/`text` per
+Abbreviated compared to OpenAI's own `verbose_json` shape (only `id`/`start`/`end`/`text`/`speaker` per
 segment - no `tokens`/`avg_logprob`/etc.). Segments are populated in both modes: the worker's gRPC
 response carries them (`include_segments` on the request, `TranscriptionSegmentProto` on the reply),
-so worker mode and in-process mode return the same shape. Word timings are only returned when
+so worker mode and in-process mode return the same shape. `speaker` is the diarization speaker index
+(`-1` when `diarize=true` but the segment overlaps no turn, `0` when diarization was not requested).
+Word timings are only returned when
 `include_words=true` (`include_words` on the gRPC request, `TranscriptionWordProto` on the reply);
 `words` is `null` for a segment when the engine produced no word timings for it.
 

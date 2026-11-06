@@ -21,10 +21,11 @@
   awaiting acceptance. Two real bugs fixed on the way: single-index reads on 2-D label tensors, and padding
   the batch to `MaxLength` (see Gotchas).
 - Steps 11 and 12 (diar export gate, shared mel frontend) are awaiting acceptance; **step 13**
-  (`SortformerEngine` + config reader + ORT seam + 400 s cap) and **step 14** (`DiarSegmenter` +
-  `AssignSpeakers`, per-speaker `VadSegmenter` reuse, end clamp for NeMo parity, mean-argmax) are done and
-  awaiting acceptance; **next step: 15** (`diarize` form field, `Speaker` on `TranscriptionSegment`, proto +
-  worker, force segments when `diarize=true`). Step 11
+  (`SortformerEngine` + config reader + ORT seam + 400 s cap), **step 14** (`DiarSegmenter` +
+  `AssignSpeakers`, per-speaker `VadSegmenter` reuse, end clamp for NeMo parity, mean-argmax) and
+  **step 15** (`diarize` form field, `Speaker` on `TranscriptionSegment`, worker handler + catalog + pool,
+  `DiarizingTranscriber` decorator, endpoint wiring) is **approved** (2026-11-06), and **step 16**
+  (frontend speaker labels, wiki, gated integration test) is done and awaiting acceptance. Step 11
   gate answered YES (2026-11-04) and the user chose to export locally and keep ONNX artifacts in
   `model-cache/` (untracked), so only the export tool and the golden constants are committed.
 - Re-review pass (2026-10-26, the 17 drift items): docs/wiki/plan/memory now agree with code. One real
@@ -219,6 +220,74 @@
   difference, mean-argmax), `DiarSegmenterTests.cs` added to `testing.md#unit-tests` and
   `DiarSegmenterGoldenTests.cs` to `testing.md#sortformer-golden-tests`, intro line updated.
 - Nothing committed yet for steps 13 or 14.
+
+### Step 15 diarize wiring (2026-11-05, awaiting acceptance)
+
+- Five new Core files, all owned by `diarization.md`: `DiarModelCatalog` (`diarModels` section + built-in
+  default `diar-checkpoint`, empty name resolves to the default), `DiarEnginePool` (shared `EnginePool`
+  keyed `engine:name`, takes the graph file path because that is what the proxy sends), `DiarWorkerHandler`
+  (resolve model, record active key, cap speakers, read wav, duration check, engine, segment, map to proto
+  in start order), `SpeakerMapper` (largest overlap wins, summed per speaker, ties to the lower id, -1 for
+  no overlap), `DiarizingTranscriber` (decorator over `IAsrTranscriber`; skips when `diarize` is off,
+  streaming passes through).
+- **Decisions locked before code**: `SpeakerMapper` is overlap-based, not frame-mean based — that is a
+  different rule from `AssignSpeakers` and the wiki says so. -1 means "diarized but outside every turn",
+  0 means "not requested". No `diarize` fields on `transcription.proto`: the ASR worker process cannot call
+  the diar worker, so assignment happens API-side in the decorator. `transcription.proto` already had
+  `speaker = 5`, and `WordTimingMapping`/`AsrWorkerProxyTranscriber` already round-trip it.
+- DI: the inner transcriber is registered **as itself** and the interface is aliased to the decorator, so
+  the decorator factory does not resolve itself. Idle tracking reaches only the inner transcriber (the
+  Sortformer engine lives in the worker process and is tracked by the worker's own idle monitor).
+- Endpoint: `form["diarize"]` / `form["diar_model"]`, `includeSegments = verbose_json || diarize`, 400
+  `invalid_request` "Diarization is not enabled on this server." when `diarize` and `!mode.Diar`; `speaker` added to the
+  verbose_json segment object between `text` and `words`.
+- Worker `Program.cs` now mirrors the music worker (`configureServices` + `configureOptions` binding
+  `DiarWorkerOptions`); `WorkerDiarService` is thin dispatch and must return `Task.FromResult` because the
+  generated gRPC base returns `Task<DiarizeResponse>`.
+- `config.json` has **no** `diarModels` section — the catalog's built-in default matches
+  `model-cache/diar-checkpoint/`. HF URLs are needed only if a second checkpoint is hosted, so nothing to
+  ask the user for.
+- Test counts: **405 unit tests (405 pass)** — 27 new across `SpeakerMapperTests` (7),
+  `DiarWorkerHandlerTests` (8), `DiarizingTranscriberTests` (7), `DiarModelCatalogTests` (5). Integration
+  unchanged (69: 29/40 gate off, 33/36 gate on). Wiki check **291 mapped files**, passes. Build clean
+  (0 errors, 11 pre-existing warnings).
+- Wiki: new `diarization.md` sections `model-catalog`, `engine-pool`, `worker-handler`, `speaker-mapping`,
+  `request-wiring`; four test files added to `testing.md#unit-tests`; `asr-engines.md` got the `diarize` /
+  `diar_model` rows and the stale "no Speaker field yet" claim corrected. `docs/API.md` (form fields +
+  `speaker` in the segment shape), `docs/CONFIGURATION.md` (`diarModels` field table) and `docs/MODELS.md`
+  (diarization model section) updated.
+- Three test-expectation mistakes caught by running them, not by reasoning: a 0.6-1.0 segment inside turns
+  (spk0 0-1.0, spk1 0.8-3.0) overlaps 0.4 s with spk0 and 0.2 s with spk1 so spk0 wins; a segment entirely
+  inside one turn takes that turn's speaker; the fake catalog must resolve by name because the handler
+  resolves `request.ModelName`.
+- Nothing committed yet for steps 13, 14 or 15.
+
+### Step 16 frontend labels + wiki + gated integration test (2026-11-06, awaiting acceptance)
+
+- **Decisions locked before code**: badge in the segment row only (no waveform overlay change); short
+  `S0` badge + fixed palette, deterministic colour per speaker id rather than hashing; a `diarize`
+  checkbox in `App.vue`'s ASR panel shown only when `serverInfo.diarEnabled`, no `diar_model` selector
+  and no new endpoint; the integration test runs the full pipeline on the fixture (engine ->
+  `DiarSegmenter` -> `SpeakerMapper`) against the committed step-14 goldens, not an HTTP round trip.
+- `frontend/src/components/TranscriptionResult.vue`: `speakerLabel`/`speakerColor` + `.segment-speaker`
+  badge, six-entry palette indexed by `speaker % length` so a speaker keeps one colour across the whole
+  transcript, no badge for `undefined` or `-1` (nothing to label), border coloured by `currentColor`.
+- `frontend/src/App.vue`: `asrForm.diarize`, "Identify speakers" checkbox gated on
+  `serverInfo.diarEnabled`, `diarize=true` on the form, and `verbose_json` requested when either
+  timestamps or diarize is on — diarize implies segments server-side, so labels arrive without the
+  timestamps checkbox.
+- New `tests/SharpAudio.Api.IntegrationTests/DiarizationPipelineGoldenTests.cs` (3 `SkippableFact`s,
+  gated by `Support/DiarModelGate.cs`): handler through the real catalog and pool (segment checksum
+  `caf8708ec9a20a9f`, pool key `sortformer:diar-checkpoint`), identity mapping reproducing the
+  mean-argmax golden (`922e7d14c9de95cd`), and a seven-span transcript where the dominant speaker wins
+  and one span in a gap between turns keeps `-1` (`687c077ea6f1183b`, speakers
+  `[0, 0, 0, -1, 1, 1, 2]`).
+- Wiki: `frontend.md` gained `### Speaker labels` and the components-table note; `testing.md` gained the
+  `diarization-pipeline-golden-test` section; `asr-engines.md` no longer says the labels are missing;
+  `diarization.md` no longer calls the frontend a later phase. All four dates bumped to 2026-11-06.
+- Verification: build clean (0 errors, 13 warnings — the two extra xUnit1031s are pre-existing in
+  `VadSpanTranscriberTests`, none from the new file), unit 405/405, integration 29 pass / 43 skip gate
+  off and 36/36 gate on, frontend typecheck + build passed, wiki check 292 mapped files.
 
 ### Frontend (2026-10-26, user-requested, not a plan step)
 
